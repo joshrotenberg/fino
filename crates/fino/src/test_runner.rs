@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     env,
     error::Error,
     ffi::{OsStr, OsString},
@@ -11,7 +10,7 @@ use std::{
 
 use fino::{
     InterruptHandle, Interrupted,
-    mlua::{self, Value},
+    mlua,
 };
 use serde::Serialize;
 
@@ -218,16 +217,30 @@ fn project_root(cwd: &Path) -> Result<PathBuf, String> {
     Ok(path.parent().expect("manifest has a directory").to_owned())
 }
 
+/// `name.test.luau` and `name.test.taro`. Projects made for the `taro` command
+/// have `name_test.taro` or `name-test.taro`.
+fn is_test_file(name: &[u8]) -> bool {
+    let taro = [
+        b".test.taro".as_slice(),
+        b"_test.taro".as_slice(),
+        b"-test.taro".as_slice(),
+    ];
+    name.ends_with(b".test.luau") || taro.iter().any(|ending| name.ends_with(ending))
+}
+
 fn discover(path: &Path, interrupt: &InterruptHandle) -> mlua::Result<Vec<PathBuf>> {
     let error = |error: io::Error| mlua::Error::runtime(format!("{}: {error}", path.display()));
     let path = path.canonicalize().map_err(error)?;
     let kind = path.metadata().map_err(error)?;
-    if kind.is_file() && path.extension() == Some(OsStr::new("luau")) {
+    if kind.is_file() && path
+            .extension()
+            .is_some_and(|ext| ext == "luau" || ext == "taro")
+    {
         return Ok(vec![path]);
     }
     if !kind.is_dir() {
         return Err(mlua::Error::runtime(format!(
-            "{}: expected a directory or a .luau file",
+            "{}: expected a directory or a .luau or .taro file",
             path.display()
         )));
     }
@@ -243,7 +256,7 @@ fn discover(path: &Path, interrupt: &InterruptHandle) -> mlua::Result<Vec<PathBu
             let name = entry.file_name();
             if kind.is_dir() && name != ".git" {
                 pending.push(entry.path());
-            } else if kind.is_file() && name.as_encoded_bytes().ends_with(b".test.luau") {
+            } else if kind.is_file() && is_test_file(name.as_encoded_bytes()) {
                 paths.push(entry.path());
             }
         }
@@ -280,20 +293,7 @@ fn run_suite(
         #[cfg(unix)]
         cli_repl::install_print(lua)?;
 
-        let exports = fino::load_module(lua, path)?;
-        let mut cases = BTreeMap::new();
-        for entry in exports.pairs::<Value, Value>() {
-            interrupt.check()?;
-            let (Value::String(name), Value::Function(case)) = entry? else {
-                return Err("test suites must export a table of named functions".into());
-            };
-            let name = name.to_str().map_err(|_| "test names must be UTF-8")?;
-            if name.trim().is_empty() {
-                return Err("test names must be nonempty".into());
-            }
-            cases.insert(name.to_string(), case);
-        }
-        for (name, case) in cases {
+        for (name, case) in fino::load_tests(lua, path)? {
             interrupt.check()?;
             if let Some(filter) = options.filter
                 && !format!("{file}::{name}").contains(filter)

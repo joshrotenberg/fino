@@ -36,6 +36,7 @@ mod seconds;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 mod stdlib;
+mod taro;
 mod task_clock;
 mod task_resources;
 mod task_scheduler;
@@ -207,6 +208,36 @@ impl PreparedEntry {
 pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
     let export = modules::eval_file(lua, path)?;
     module_exports(path, export)
+}
+
+/// Evaluate a test file and return its cases. A Luau file exports them as a
+/// table of named functions, which come back in the order of their names. A
+/// Taro file does too, or defines them with `deftest`, whose cases keep the
+/// order of the file.
+#[doc(hidden)]
+pub fn load_tests(lua: &Lua, path: &Path) -> mlua::Result<Vec<(String, Function)>> {
+    let suite = modules::eval_file(lua, path)?;
+    let defined = taro::defined_tests(lua)?;
+    if !defined.is_empty() {
+        return Ok(defined);
+    }
+    let mut cases = std::collections::BTreeMap::new();
+    for entry in module_exports(path, suite)?.pairs::<Value, Value>() {
+        InterruptHandle::check_active()?;
+        let (Value::String(name), Value::Function(case)) = entry? else {
+            return Err(mlua::Error::runtime(
+                "test suites must export a table of named functions",
+            ));
+        };
+        let name = name
+            .to_str()
+            .map_err(|_| mlua::Error::runtime("test names must be UTF-8"))?;
+        if name.trim().is_empty() {
+            return Err(mlua::Error::runtime("test names must be nonempty"));
+        }
+        cases.insert(name.to_string(), case);
+    }
+    Ok(cases.into_iter().collect())
 }
 
 fn module_exports(path: &Path, export: Value) -> mlua::Result<Table> {

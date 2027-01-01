@@ -1,0 +1,803 @@
+; The core library: functions for arrays, tables, strings and sets. Require it with
+; (local c (require :@taro/core)). Every function is eager, a function that gives a table
+; gives a new one, and none changes its arguments. A set is a table whose keys are its
+; members, each mapped to true.
+
+;; The types of assoc, merge and the paths. A record keeps its type through them, a wrong field
+;; or value is an error in `taro check`, and `any` gives `any`.
+
+; Whether a value of type v can stand where p is wanted. In a table literal, Luau gives a tag
+; the type string, so below the top a string also fits a tag.
+(type-fn fits [v p depth: number] -> boolean
+  (fn is [name: any] -> boolean (or (v:is name) (p:is name)))
+  ; Not (= v p), which in Luau 0.749 does not compare the names of the fields of two tables.
+  (if (or (and (v:issubtypeof p) (p:issubtypeof v)) (> depth 6) (is :any) (is :unknown) (v:is :never) (is :generic) (is :intersection) (is :negation))
+      true
+      (v:is :union)
+      (accumulate [ok true _ part (ipairs (v:components)) &until (not ok)] (fits part p depth))
+      (p:is :union)
+      (accumulate [ok false _ part (ipairs (p:components)) &until ok] (fits v part depth))
+      (and (v:is :singleton) (p:is :singleton))
+      (= (v:value) (p:value))
+      (v:is :singleton)
+      (= p.tag (type (v:value)))
+      (p:is :singleton)
+      (and (> depth 0) (= v.tag (type (p:value))))
+      (and (v:is :table) (p:is :table))
+      (let [wanted (p:indexer) given (v:indexer)]
+        (and (accumulate [ok true key field (pairs (p:properties)) &until (not ok)]
+               (or (= nil field.read)
+                   (fits (or (v:readproperty key) (types.singleton nil)) field.read (+ depth 1))))
+             (if (not wanted) true
+                 given (and (fits given.readresult wanted.readresult (+ depth 1))
+                            (fits given.index wanted.index (+ depth 1)))
+                 (accumulate [ok true key field (pairs (v:properties)) &until (not ok)]
+                   (or (= nil field.read)
+                       (and (fits key wanted.index 0) (fits field.read wanted.readresult (+ depth 1))))))))
+      (= v.tag p.tag)))
+
+; A type as an error message names it.
+(type-fn show [t] -> string
+  (if (t:is :singleton)
+      (let [value: any (t:value)] (if (= (type value) "string") (.. ":" value) (tostring value)))
+      (t:is :union)
+      (let [parts: [string] (icollect [_ part (ipairs (t:components))] (show part))]
+        (.. "(| " (table.concat parts " ") ")"))
+      (t:is :table) "a table"
+      t.tag))
+
+; Whether nothing can be said of t.
+(type-fn vague [t] -> boolean
+  (or (t:is :any) (t:is :unknown) (t:is :never) (t:is :generic) (t:is :negation) (t:is :intersection)))
+
+; The type string for :a, so that a new field can take another value.
+(type-fn widened [t]
+  (if (not (t:is :singleton)) t
+      (case (type (t:value))
+        "string" types.string
+        "boolean" types.boolean
+        _ t)))
+
+(type-fn oneOf [parts: [type]]
+  (if (= (# parts) 0) types.never
+      (= (# parts) 1) (. parts 1)
+      (types.unionof (table.unpack parts))))
+
+; t without nil.
+(type-fn present [t]
+  (if (t:is :union)
+      (oneOf (icollect [_ part (ipairs (t:components))] (when (not (part:is :nil)) part)))
+      t))
+
+; The type of (assoc t key value). `form` is the function's name, for errors.
+(type-fn store [form: string t key value]
+  (if (vague t) types.any
+      (t:is :nil) (store form (types.newtable) key value)
+      (t:is :union)
+      ; An optional table becomes a table, since assoc starts a new one for nil.
+      (oneOf (icollect [_ part (ipairs (t:components))] (when (not (part:is :nil)) (store form part key value))))
+      (not (t:is :table)) (error (.. form " expects a table, got " (show t)) 0)
+      (let [old (and (key:is :singleton) (t:readproperty key))
+            all (t:indexer)]
+        (if old
+            (if (fits value old 0) t
+                (error (.. form ": field " (show key) " is " (show old) ", got " (show value)) 0))
+            all
+            (if (and (fits key all.index 0) (or (value:is :nil) (fits value all.readresult 0))) t
+                (error (.. form ": got " (show key) " " (show value) " for a table of " (show all.index) " "
+                           (show all.readresult)) 0))
+            (key:is :singleton)
+            (let [result (types.copy t)]
+              (result:setproperty key (widened value))
+              result)
+            (types.newtable nil {:index (widened key) :readresult (widened value) :writeresult (widened value)})))))
+
+(export-type-fn Assoc [t key value] (store "assoc" t key value))
+
+; The type of (merge a b). Luau gives an argument that is left out the type unknown.
+(export-type-fn Merge [a b]
+  (if (or (b:is :nil) (b:is :unknown)) a
+      (a:is :nil) b
+      (or (vague a) (vague b)) types.any
+      (b:is :union) (oneOf (icollect [_ part (ipairs (b:components))] (Merge a part)))
+      (a:is :union) (oneOf (icollect [_ part (ipairs (a:components))] (Merge part b)))
+      (not (a:is :table)) (error (.. "merge expects a table, got " (show a)) 0)
+      (not (b:is :table)) (error (.. "merge expects a table, got " (show b)) 0)
+      (let [result (types.copy a) all (a:indexer) more (b:indexer)]
+        (when (and more (not all))
+          (result:setindexer more.index more.readresult))
+        (each [key field (pairs (b:properties))]
+          (local value field.read)
+          (local old (a:readproperty key))
+          (if (= nil value) nil
+              old
+              (when (not (fits value old 1))
+                (error (.. "merge: field " (show key) " is " (show old) ", got " (show value)) 0))
+              all
+              (when (not (and (fits key all.index 0) (fits value all.readresult 1)))
+                (error (.. "merge: got " (show key) " " (show value) " for a table of " (show all.index) " "
+                           (show all.readresult)) 0))
+              (result:setproperty key value)))
+        result)))
+
+; The type of a call with more arguments than have a type of their own: any, since the rest have one
+; type for all of them.
+(export-type-fn Rest [t rest]
+  (if (or (rest:is :unknown) (rest:is :never)) t types.any))
+
+; The type at key in t. nil is looked up as nil, as get-in does. Gives an error message in place
+; of a type where there is no such field.
+(type-fn lookup [form: string t key] -> (values type? string?)
+  (if (t:is :nil) (values t nil)
+      (t:is :union)
+      (do
+        ; A field that only some members have can be nil. One that none has is an error.
+        (local parts: [type] [])
+        (var problem: string? nil)
+        (var fields false)
+        (each [_ part (ipairs (t:components))]
+          (local (inner message) (lookup form part key))
+          (if inner
+              (do (table.insert parts inner)
+                  (set fields (or fields (not (part:is :nil)))))
+              (set problem message)))
+        (if (and problem (not fields)) (values nil problem)
+            (do (when problem (table.insert parts (types.singleton nil)))
+                (values (oneOf parts) nil))))
+      (or (t:is :string) (t:is :number) (t:is :boolean) (t:is :singleton))
+      (values nil (.. form ": " (show key) " is looked up in " (show t) ", not in a table"))
+      (not (t:is :table)) (values types.any nil)
+      (let [field (and (key:is :singleton) (t:readproperty key))
+            all (t:indexer)]
+        (if field (values field nil)
+            all
+            (if (fits key all.index 0) (values all.readresult nil)
+                (values nil (.. form ": key " (show key) " in a table with " (show all.index) " keys")))
+            (key:is :singleton)
+            (let [names: [string] (icollect [name _ (pairs (t:properties))] (show name))]
+              (table.sort names)
+              (values nil (.. form ": no field " (show key) "; the table has " (table.concat names " "))))
+            (values types.any nil)))))
+
+; The type of item i of a path, or nil after the last. The type of a path is a table with the
+; fields "1", "2" and so on.
+(type-fn step [path i: number] -> type?
+  (if (path:is :table) (path:readproperty (types.singleton (tostring i))) nil))
+
+(type-fn walk [form: string t path]
+  (var at: type t)
+  (var i 1)
+  (var key (step path 1))
+  (if (not key) types.any
+      (do
+        (while key
+          (local (inner message) (lookup form at key))
+          (when (not inner) (error message 0))
+          (set at (or inner types.any))
+          (set i (+ i 1))
+          (set key (step path i)))
+        at)))
+
+(export-type-fn GetIn [t path] (walk "update-in" t path))
+
+; The type of (get-in t path default).
+(export-type-fn GetOr [t path default]
+  (local value (walk "get-in" t path))
+  (if (or (vague value) (default:is :nil) (default:is :unknown) (default:is :never)) value
+      (let [inner (present value)]
+        (if (inner:is :nil) default
+            (fits default inner 1) inner
+            (types.unionof inner default)))))
+
+; The type of t with value at path from item i on. A table starts where the path finds none.
+(type-fn storeAt [form: string t path value i: number]
+  (local key (step path i))
+  (if (not key) types.any
+      (not (step path (+ i 1))) (store form t key value)
+      (do
+        (local (inner _) (lookup form t key))
+        (local below (if inner (present inner) (types.singleton nil)))
+        (store form t key (storeAt form below path value (+ i 1))))))
+
+; The types of (assoc-in t path value), and of update-in, whose function gives `value`.
+(export-type-fn AssocIn [t path value] (storeAt "assoc-in" t path value 1))
+(export-type-fn UpdateIn [t path value] (storeAt "update-in" t path value 1))
+
+; The types of the keys and of the values of a table.
+(type-fn keyType [t]
+  (local all (if (t:is :table) (t:indexer) nil))
+  (if (not (t:is :table)) types.any
+      all all.index
+      types.string))
+(type-fn valueType [t]
+  (if (not (t:is :table)) types.any
+      (let [parts: [type] [] all (t:indexer)]
+        (when all (table.insert parts all.readresult))
+        (each [_ field (pairs (t:properties))]
+          (when field.read (table.insert parts field.read)))
+        (if (= (# parts) 0) types.any (oneOf parts)))))
+(type-fn arrayOf [item]
+  (types.newtable nil {:index types.number :readresult item :writeresult item}))
+
+; The types of (keys t), (vals t) and (entries t). They are of the whole array, since Luau does not look into
+; [(of F T)] for the type of an item.
+(export-type-fn Keys [t] (arrayOf (keyType t)))
+(export-type-fn Vals [t] (arrayOf (valueType t)))
+(export-type-fn Entries [t]
+  (local entry (types.newtable))
+  (entry:setproperty (types.singleton "key") (keyType t))
+  (entry:setproperty (types.singleton "value") (valueType t))
+  (arrayOf entry))
+
+;; The types of dissoc, select-keys and update.
+
+; A key that is left out has the type unknown.
+(export-type-fn Dissoc [t key]
+  (if (or (vague t) (key:is :nil) (key:is :unknown) (t:is :nil)) t
+      (t:is :union) (oneOf (icollect [_ part (ipairs (t:components))] (Dissoc part key)))
+      (not (t:is :table)) (error (.. "dissoc expects a table, got " (show t)) 0)
+      (let [(found message) (lookup "dissoc" t key) result (types.copy t)]
+        (when (not found) (error message 0))
+        (if (key:is :singleton) (do (result:setproperty key nil) result)
+            ; Any of the fields can be the one that is gone.
+            (next (t:properties)) types.any
+            t))))
+
+(type-fn picked [t path i: number result]
+  (local key (step path i))
+  (if (not key) result
+      (let [(found message) (lookup "select-keys" t key)]
+        (when (not found) (error message 0))
+        (when (key:is :singleton) (result:setproperty key found))
+        (picked t path (+ i 1) result))))
+(export-type-fn SelectKeys [t path]
+  (if (or (vague t) (not (step path 1))) types.any
+      (t:is :union) (oneOf (icollect [_ part (ipairs (t:components))] (SelectKeys part path)))
+      (and (t:is :table) (t:indexer)) t
+      (picked t path 1 (types.newtable))))
+
+(export-type-fn Field [t key]
+  (let [(found message) (lookup "update" t key)]
+    (when (not found) (error message 0))
+    (or found types.any)))
+(export-type-fn Update [t key value] (store "update" t key value))
+
+; Arrays
+
+(fn map<T,U> [f: (-> [T] U) xs: [T]] -> [U]
+  "An array of (f x) for each x in xs."
+  (local result: [U] [])
+  (each [i x (ipairs xs)]
+    (tset result i (f x)))
+  result)
+
+(fn filter<T> [pred: (-> [T] any) xs: [T]] -> [T]
+  "An array of the items of xs for which (pred x) is truthy."
+  (local result: [T] [])
+  (each [_ x (ipairs xs)]
+    (when (pred x)
+      (table.insert result x)))
+  result)
+
+(fn keep<T,U> [f: (-> [T] U?) xs: [T]] -> [U]
+  "An array of the values of (f x) for each x in xs, leaving out nil."
+  (local result: [U] [])
+  (each [_ x (ipairs xs)]
+    (local value (f x))
+    (when (~= nil value)
+      (table.insert result value)))
+  result)
+
+(fn reduce<T,A> [f: (-> [A T] A) init: A xs: [T]] -> A
+  "Combines the items of xs from the left: (f (f init x1) x2) and so on."
+  (var result init)
+  (each [_ x (ipairs xs)]
+    (set result (f result x)))
+  result)
+
+(fn some<T,U> [f: (-> [T] U?) xs: [T]] -> U?
+  "The first truthy value of (f x) for an x in xs, or nil."
+  (var found: U? nil)
+  (each [_ x (ipairs xs) &until found]
+    (local value (f x))
+    (when value
+      (set found value)))
+  found)
+
+(fn every?<T> [pred: (-> [T] any) xs: [T]] -> boolean
+  "Whether (pred x) is truthy for every x in xs."
+  (var result true)
+  (each [_ x (ipairs xs) &until (not result)]
+    (when (not (pred x))
+      (set result false)))
+  result)
+
+(fn group-by<T,K> [f: (-> [T] K?) xs: [T]] -> {[K] [T]}
+  "A table mapping each value of (f x) to an array of the items that gave it, in order, leaving
+out the items for which it is nil."
+  (local groups: {[K] [T]} {})
+  (each [_ x (ipairs xs)]
+    (local key (f x))
+    (when (~= nil key)
+      (local group (. groups key))
+      (if group
+          (table.insert group x)
+          (= key key)
+          (tset groups key [x])
+          (error "group-by: NaN cannot be a key" 0))))
+  groups)
+
+(fn frequencies<T> [xs: [T]] -> {[T] number}
+  "A table mapping each distinct item of xs to the number of times it occurs."
+  (local counts: {[T] number} {})
+  (each [_ x (ipairs xs)]
+    (local n (. counts x))
+    (if n
+        (tset counts x (+ n 1))
+        (= x x)
+        (tset counts x 1)
+        (error "frequencies: NaN cannot be a key" 0)))
+  counts)
+
+(fn partition<T> [n: number xs: [T]] -> [[T]]
+  "An array of arrays of n items each, taken in order. Items left over at the end are dropped."
+  (assert (and (= n (math.floor n)) (> n 0)) "partition expects a positive whole number")
+  (local result: [[T]] [])
+  (for [start 1 (- (+ (# xs) 1) n) n]
+    (table.insert result (table.move xs start (- (+ start n) 1) 1 [])))
+  result)
+
+(fn sort-by<T> [key: (-> [T] any) xs: [T]] -> [T]
+  "An array of the items of xs, ordered by (key x) with <. Items with equal keys keep their order."
+  (local decorated: [{:key any :index number :item T}] [])
+  (each [i x (ipairs xs)]
+    (table.insert decorated {:key (key x) :index i :item x}))
+  (table.sort decorated (fn [a: any b: any] -> boolean
+                          (if (= a.key b.key)
+                              (< a.index b.index)
+                              (< a.key b.key))))
+  (icollect [_ entry (ipairs decorated)] entry.item))
+
+(fn distinct<T> [xs: [T]] -> [T]
+  "An array of the items of xs without repeats, each where it first occurs. Every NaN is kept,
+since NaN does not equal itself."
+  (local seen: {[T] boolean} {})
+  (local result: [T] [])
+  (each [_ x (ipairs xs)]
+    (when (not (. seen x))
+      (when (= x x)
+        (tset seen x true))
+      (table.insert result x)))
+  result)
+
+(fn first<T> [xs: [T]] -> T?
+  "The first item of xs, or nil when it is empty."
+  (. xs 1))
+
+(fn last<T> [xs: [T]] -> T?
+  "The last item of xs, or nil when it is empty."
+  (. xs (# xs)))
+
+; How many of `size` items a count n takes: a whole number from 0 to size.
+(fn count-of [n: number size: number] -> number
+  (if (> n 0) (math.min (math.floor n) size) 0))
+
+(fn take<T> [n: number xs: [T]] -> [T]
+  "An array of the first n items of xs, or of all where it has fewer."
+  (table.move xs 1 (count-of n (# xs)) 1 []))
+
+(fn drop<T> [n: number xs: [T]] -> [T]
+  "An array of the items of xs after the first n."
+  (table.move xs (+ (count-of n (# xs)) 1) (# xs) 1 []))
+
+(fn rest<T> [xs: [T]] -> [T]
+  "An array of the items of xs after the first."
+  (drop 1 xs))
+
+(fn butlast<T> [xs: [T]] -> [T]
+  "An array of the items of xs before the last."
+  (take (- (# xs) 1) xs))
+
+; The number of items at the start of xs for which (pred x) is truthy.
+(fn leading<T> [pred: (-> [T] any) xs: [T]] -> number
+  (accumulate [n 0 i x (ipairs xs) &until (< n (- i 1))]
+    (if (pred x) i n)))
+
+(fn take-while<T> [pred: (-> [T] any) xs: [T]] -> [T]
+  "An array of the items of xs before the first for which (pred x) is not truthy."
+  (take (leading pred xs) xs))
+
+(fn drop-while<T> [pred: (-> [T] any) xs: [T]] -> [T]
+  "An array of the items of xs from the first for which (pred x) is not truthy."
+  (drop (leading pred xs) xs))
+
+(fn concat<T> [...: [T]] -> [T]
+  "An array of the items of each array given."
+  (local result: [T] [])
+  (each [_ xs (ipairs [...])]
+    (table.move xs 1 (# xs) (+ (# result) 1) result))
+  result)
+
+(fn conj<T> [xs: [T] ...: T] -> [T]
+  "An array of the items of xs and then the values given."
+  (concat xs [...]))
+
+(fn reverse<T> [xs: [T]] -> [T]
+  "An array of the items of xs from last to first."
+  (fcollect [i (# xs) 1 -1] (. xs i)))
+
+(fn mapcat<T,U> [f: (-> [T] [U]) xs: [T]] -> [U]
+  "An array of the items of each array (f x)."
+  (local result: [U] [])
+  (each [_ x (ipairs xs)]
+    (local more (f x))
+    (table.move more 1 (# more) (+ (# result) 1) result))
+  result)
+
+(fn map-indexed<T,U> [f: (-> [number T] U) xs: [T]] -> [U]
+  "An array of (f i x) for each x in xs, where i is its index, from 1."
+  (local result: [U] [])
+  (each [i x (ipairs xs)]
+    (tset result i (f i x)))
+  result)
+
+(fn remove<T> [pred: (-> [T] any) xs: [T]] -> [T]
+  "An array of the items of xs for which (pred x) is not truthy."
+  (local result: [T] [])
+  (each [_ x (ipairs xs)]
+    (when (not (pred x))
+      (table.insert result x)))
+  result)
+
+(fn find<T> [pred: (-> [T] any) xs: [T]] -> T?
+  "The first item of xs for which (pred x) is truthy, or nil."
+  (var found: T? nil)
+  (each [_ x (ipairs xs) &until (~= nil found)]
+    (when (pred x)
+      (set found x)))
+  found)
+
+(fn sort<T> [xs: [T]] -> [T]
+  "An array of the items of xs, numbers or strings, ordered with <."
+  (local result (table.clone xs))
+  (table.sort (:: result any))
+  result)
+
+; The item whose (f x) is best, the first of equals.
+(fn best<T> [f: (-> [T] any) xs: [T] better: (-> [any any] boolean)] -> T?
+  (var found: T? nil)
+  (var most: any nil)
+  (each [i x (ipairs xs)]
+    (local value (f x))
+    (when (or (= i 1) (better value most))
+      (set found x)
+      (set most value)))
+  found)
+
+(fn min-by<T> [f: (-> [T] any) xs: [T]] -> T?
+  "The item of xs with the least (f x), the first of equals, or nil when xs is empty."
+  (best f xs (fn [a: any b: any] -> boolean (< a b))))
+
+(fn max-by<T> [f: (-> [T] any) xs: [T]] -> T?
+  "The item of xs with the greatest (f x), the first of equals, or nil when xs is empty."
+  (best f xs (fn [a: any b: any] -> boolean (> a b))))
+
+(fn sum [xs: [number]] -> number
+  "The sum of xs, 0 when it is empty."
+  (accumulate [total 0 _ x (ipairs xs)] (+ total x)))
+
+(fn partition-all<T> [n: number xs: [T]] -> [[T]]
+  "An array of arrays of n items each, taken in order. The last has the items left over."
+  (assert (and (= n (math.floor n)) (> n 0)) "partition-all expects a positive whole number")
+  (fcollect [start 1 (# xs) n]
+    (table.move xs start (math.min (- (+ start n) 1) (# xs)) 1 [])))
+
+(fn partition-by<T> [f: (-> [T] any) xs: [T]] -> [[T]]
+  "An array of arrays of neighboring items with the same (f x)."
+  (local result: [[T]] [])
+  (var before: any nil)
+  (each [i x (ipairs xs)]
+    (local value (f x))
+    (if (and (> i 1) (= value before))
+        (table.insert (. result (# result)) x)
+        (table.insert result [x]))
+    (set before value))
+  result)
+
+(fn index-by<T,K> [f: (-> [T] K?) xs: [T]] -> {[K] T}
+  "A table mapping each value of (f x) to the last item that gave it, leaving out the items for
+which it is nil."
+  (local result: {[K] T} {})
+  (each [_ x (ipairs xs)]
+    (local key (f x))
+    (when (~= key key)
+      (error "index-by: NaN cannot be a key" 0))
+    (when (~= nil key)
+      (tset result key x)))
+  result)
+
+(fn zipmap<K,V> [ks: [K] vs: [V]] -> {[K] V}
+  "A table mapping each item of ks to the item of vs at the same place."
+  (local result: {[K] V} {})
+  (each [i key (ipairs ks) &until (> i (# vs))]
+    (when (~= key key)
+      (error "zipmap: NaN cannot be a key" 0))
+    (tset result key (. vs i)))
+  result)
+
+; Tables
+
+(fn keys<T> [t: T] -> (of Keys T)
+  "An array of the keys of t, in the order that pairs gives them."
+  (:: (icollect [key (pairs (:: t any))] key) any))
+
+(fn vals<T> [t: T] -> (of Vals T)
+  "An array of the values of t, in the order that pairs gives them."
+  (:: (icollect [_ value (pairs (:: t any))] value) any))
+
+(fn merge<A,B,C,D,E> [a: A? b: B? c: C? d: D? ...: E] -> (of Rest (of Merge (of Merge (of Merge A B) C) D) E)
+  "A table with the entries of each table given. A later table's value for a key wins."
+  (local result: any {})
+  (each [_ t (ipairs [a b c d ...])]
+    (each [key value (pairs (:: t any))]
+      (tset result key value)))
+  result)
+
+(fn get-in<T,P,D> [t: T path: (path P) default: D?] -> (of GetOr T P D)
+  "The value found by looking up each key of path in turn, or default where there is none."
+  (var value: any t)
+  (each [_ key (ipairs (:: path any)) &until (= nil value)]
+    (set value (if (= (type value) "table") (. value key) nil)))
+  (:: (if (= nil value) default value) any))
+
+; assoc-in for the function called name, which its errors start with.
+(fn put-in [name: string t: (| {[any] any} nil) path: [any] value: any] -> {[any] any}
+  (assert (> (# path) 0) (.. name " expects a path with at least one key"))
+  (fn put [inner: any depth: number] -> {[any] any}
+    (when (and (~= nil inner) (~= (type inner) "table"))
+      (error (.. name ": the value at key " (tostring (. path (- depth 1))) " is not a table") 0))
+    (local result: {[any] any} (if inner (table.clone inner) {}))
+    (local key (. path depth))
+    (when (or (= nil key) (~= key key))
+      (error (.. name ": " (if (= nil key) "nil" "NaN") " cannot be a key") 0))
+    (tset result key (if (= depth (# path))
+                         value
+                         (put (. result key) (+ depth 1))))
+    result)
+  (put t 1))
+
+(fn assoc<T,K,V> [t: T key: (| K "") value: (| V "")] -> (of Assoc T K V)
+  "A copy of t with value at key."
+  (:: (put-in "assoc" (:: t any) [key] value) any))
+
+(fn assoc-in<T,P,V> [t: T path: (path P) value: (| V "")] -> (of AssocIn T P V)
+  "A copy of t with value at path. Copies each table along the path; makes one where none is."
+  (:: (put-in "assoc-in" (:: t any) (:: path any) value) any))
+
+(fn update-in<T,P,V> [t: T path: (path P) f: (-> [(of GetIn T P)] V)] -> (of UpdateIn T P V)
+  "A copy of t, as assoc-in makes, with the value at path replaced by (f value)."
+  (local whole: any t)
+  (:: (put-in "update-in" whole (:: path any) (f (get-in whole (:: path any)))) any))
+
+(fn update<T,K,V> [t: T key: (| K "") f: (-> [(of Field T K)] V)] -> (of Update T K V)
+  "A copy of t with the value at key replaced by (f value)."
+  (local whole: any t)
+  (:: (put-in "update" whole [key] (f (if (= nil whole) nil (. whole key)))) any))
+
+(fn dissoc<T,A,B,C,D,E> [t: T a: (| A "") b: (| B "" nil) c: (| C "" nil) d: (| D "" nil) ...: E]
+  -> (of Rest (of Dissoc (of Dissoc (of Dissoc (of Dissoc T A) B) C) D) E)
+  "A copy of t without the keys given."
+  (local whole: any t)
+  (local result: any (if (= nil whole) nil (table.clone whole)))
+  (when (~= nil result)
+    (each [_ key (ipairs (:: [a b c d ...] any))]
+      (tset result key nil)))
+  result)
+
+(fn select-keys<T,P> [t: T ks: (path P)] -> (of SelectKeys T P)
+  "A table with the entries of t at the keys given, leaving out those it does not have."
+  (local whole: any t)
+  (local result: any {})
+  (each [_ key (ipairs (:: ks any))]
+    (tset result key (. whole key)))
+  result)
+
+(fn update-vals<K,V,U> [t: {[K] V} f: (-> [V] U)] -> {[K] U}
+  "A table with the keys of t, each mapped to (f value)."
+  (local result: {[K] U} {})
+  (each [key value (pairs t)]
+    (tset result key (f value)))
+  result)
+
+(fn update-keys<K,V,L> [t: {[K] V} f: (-> [K] L)] -> {[L] V}
+  "A table with the values of t, each at (f key)."
+  (local result: {[L] V} {})
+  (each [key value (pairs t)]
+    (local new-key (f key))
+    (when (~= new-key new-key)
+      (error "update-keys: NaN cannot be a key" 0))
+    (tset result new-key value))
+  result)
+
+(fn entries<T> [t: T] -> (of Entries T)
+  "An array of {:key k :value v} for each entry of t, in the order that pairs gives them."
+  (:: (icollect [key value (pairs (:: t any))] {: key : value}) any))
+
+(fn invert<K,V> [t: {[K] V}] -> {[V] K}
+  "A table mapping each value of t to its key."
+  (local result: {[V] K} {})
+  (each [key value (pairs t)]
+    (when (~= value value)
+      (error "invert: NaN cannot be a key" 0))
+    (tset result value key))
+  result)
+
+(fn equal? [a: any b: any] -> boolean
+  "Whether a and b are equal: tables that have equal values at the same keys, or values that are =."
+  (if (or (= a b) (~= (type a) "table") (~= (type b) "table")) (= a b)
+      (and (accumulate [ok true key value (pairs a) &until (not ok)] (equal? value (. b key)))
+           (accumulate [ok true key (pairs b) &until (not ok)] (~= nil (. a key))))))
+
+(fn count [x: any] -> number
+  "The number of entries in a table, of bytes in a string, or 0 for nil."
+  (if (= (type x) "string")
+      (# x)
+      (= (type x) "table")
+      (accumulate [n 0 _ (pairs x)] (+ n 1))
+      0))
+
+(fn empty? [x: any] -> boolean
+  "Whether x is a table with no entries, an empty string, or nil."
+  (if (= (type x) "string")
+      (= x "")
+      (= (type x) "table")
+      (= nil (next x))
+      true))
+
+; Strings
+
+(fn split [s: string separator: string] -> [string]
+  "An array of the parts of s between occurrences of separator, which is plain text."
+  (string.split s separator))
+
+(fn join [separator: string xs: [any]] -> string
+  "The items of xs as text, with separator between them."
+  (table.concat (icollect [_ x (ipairs xs)] (tostring x)) separator))
+
+(fn trim [s: string] -> string
+  "s without whitespace at either end."
+  ; The pattern "^%s*(.-)%s*$" takes quadratic time on a run of spaces inside s.
+  (local start (string.find s "%S"))
+  (or (and start (string.match s "^.*%S" start)) ""))
+
+(fn blank? [s: string?] -> boolean
+  "Whether s is nil, empty or only whitespace."
+  (= nil (string.find (or s "") "%S")))
+
+(fn replace [s: string text: string with: string] -> string
+  "s with each occurrence of text, which is plain text and not a pattern, replaced by with."
+  (if (= text "") s (table.concat (string.split s text) with)))
+
+(fn capitalize [s: string] -> string
+  "s with its first letter in upper case and the others in lower case, for ASCII letters."
+  (.. (string.upper (string.sub s 1 1)) (string.lower (string.sub s 2))))
+
+(fn starts-with? [s: string prefix: string] -> boolean
+  "Whether s begins with prefix."
+  (= (s:sub 1 (# prefix)) prefix))
+
+(fn ends-with? [s: string suffix: string] -> boolean
+  "Whether s ends with suffix."
+  (or (= suffix "") (= (s:sub (- (# suffix))) suffix)))
+
+(fn includes? [s: string text: string] -> boolean
+  "Whether text occurs in s, as plain text."
+  (~= nil (string.find s text 1 true)))
+
+(fn lines [s: string] -> [string]
+  "An array of the lines of s, split at \n or \r\n. A final line break does not add an empty line."
+  (local result: [string] [])
+  (each [line (string.gmatch (.. s "\n") "(.-)\r?\n")]
+    (table.insert result line))
+  (when (and (> (# result) 0) (= (. result (# result)) "") (or (= s "") (ends-with? s "\n")))
+    (table.remove result))
+  ; The loop took a final \r for part of the \n added to s.
+  (when (ends-with? s "\r")
+    (tset result (# result) (.. (. result (# result)) "\r")))
+  result)
+
+; Sets
+
+(fn to-set<T> [xs: [T]] -> {[T] true}
+  "A set of the items of xs."
+  (local result: {[T] true} {})
+  (each [_ x (ipairs xs)]
+    (when (~= x x)
+      (error "set: NaN cannot be a key" 0))
+    (tset result x true))
+  result)
+
+(fn union<T> [a: {[T] true} b: {[T] true}] -> {[T] true}
+  "A set of the members of a and of b."
+  (local result: {[T] true} (table.clone a))
+  (each [x (pairs b)]
+    (tset result x true))
+  result)
+
+(fn intersection<T> [a: {[T] true} b: {[T] true}] -> {[T] true}
+  "A set of the members of a that are also in b."
+  (collect [x (pairs a)] (when (. b x) (values x true))))
+
+(fn difference<T> [a: {[T] true} b: {[T] true}] -> {[T] true}
+  "A set of the members of a that are not in b."
+  (collect [x (pairs a)] (when (not (. b x)) (values x true))))
+
+; Functions and numbers
+
+(fn identity<T> [x: T] -> T
+  "x itself."
+  x)
+
+(fn comp<A,B,C> [f: (-> [B] C) g: (-> [A] B)] -> (-> [A] C)
+  "A function that gives (f (g x)). Nest calls to compose more than two."
+  (fn [x: A] -> C (f (g x))))
+
+(fn partial<R> [f: (-> [...any] R) ...: any] -> (-> [...any] R)
+  "A function that calls f with the arguments given here, followed by its own."
+  (local bound (table.pack ...))
+  ; Wrap f once per bound value, since only ... passes every value on to a call.
+  (var result f)
+  (for [i 1 bound.n]
+    (local inner result)
+    (local value (. bound i))
+    (set result (fn [...: any] -> R (inner value ...))))
+  result)
+
+(fn complement<T> [pred: (-> [T] any)] -> (-> [T] boolean)
+  "A function that gives the opposite of pred, as true or false."
+  (fn [x: T] -> boolean (not (pred x))))
+
+(fn constantly<T> [value: T] -> (-> [...any] T)
+  "A function that gives value for any arguments."
+  (fn [...: any] -> T value))
+
+(fn juxt<T,U> [...: (-> [T] U)] -> (-> [T] [U])
+  "A function that gives an array of the result of each function given."
+  (local fs: [(-> [T] U)] [...])
+  (fn [x: T] -> [U] (map (fn [f: (-> [T] U)] -> U (f x)) fs)))
+
+(fn memoize<T,U> [f: (-> [T] U)] -> (-> [T] U)
+  "A function of one argument that calls f once for each value of it and keeps the result."
+  (local known: {[any] {:value U}} {})
+  (fn [x: T] -> U
+    (local key: any x)
+    (if (or (= nil key) (~= key key)) (f x)
+        (do
+          (when (not (. known key))
+            (tset known key {:value (f x)}))
+          (. known key :value)))))
+
+(fn even? [n: number] -> boolean
+  "Whether n is a multiple of 2."
+  (= (% n 2) 0))
+
+(fn odd? [n: number] -> boolean
+  "Whether n is a whole number that is not a multiple of 2."
+  (= (% n 2) 1))
+
+(fn inc [x: number] -> number
+  "x plus 1."
+  (+ x 1))
+
+(fn dec [x: number] -> number
+  "x minus 1."
+  (- x 1))
+
+{: map : filter : keep : reduce : some : every? : group-by : frequencies : partition : sort-by
+ : distinct : first : last : rest : butlast : take : drop : take-while : drop-while : concat : conj
+ : reverse : mapcat : map-indexed : remove : find : sort : min-by : max-by : sum : partition-all
+ : partition-by : index-by : zipmap : keys : vals : entries : merge : assoc : dissoc : select-keys
+ : update : update-vals : update-keys : invert : equal? : get-in : assoc-in : update-in : count
+ : empty? : split : join : trim : blank? : replace : capitalize : starts-with? : ends-with?
+ : includes? : lines :set to-set : union : intersection : difference : identity : comp : partial
+ : complement : constantly : juxt : memoize : inc : dec : even? : odd?}

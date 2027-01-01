@@ -10,14 +10,14 @@ use std::{
 
 use mlua::{AnyUserData, Error, Function, Lua, MultiValue, Table, Value, chunk::ChunkMode};
 
-use crate::{InlineLanguage, PreparedEntry, introspection, stdlib};
+use crate::{InlineLanguage, PreparedEntry, introspection, stdlib, taro};
 
 mod dependencies;
 pub(crate) mod imports;
 
 use dependencies::{Dependencies, Target};
 
-const EXTENSIONS: [&str; 2] = ["luau", "lua"];
+const EXTENSIONS: [&str; 3] = ["luau", "lua", "taro"];
 
 /// Observes a freshly compiled filesystem chunk before Fino evaluates it or
 /// returns it to the caller. The path is canonical.
@@ -40,13 +40,14 @@ pub(crate) enum ModuleId {
     File(PathBuf),
     Inline(InlineLanguage),
     Standard(stdlib::Module),
+    Taro(taro::LibraryId),
 }
 
 impl ModuleId {
     pub fn native(&self) -> Option<stdlib::NativeModule> {
         match self {
             Self::Standard(module) => module.native(),
-            Self::File(_) | Self::Inline(_) => None,
+            Self::File(_) | Self::Inline(_) | Self::Taro(_) => None,
         }
     }
 
@@ -63,6 +64,7 @@ impl AsRef<Path> for ModuleId {
             Self::File(path) => path,
             Self::Inline(language) => language.path(),
             Self::Standard(module) => Path::new(module.path()),
+            Self::Taro(library) => Path::new(library.path()),
         }
     }
 }
@@ -135,6 +137,7 @@ fn resolve_recording(
 pub(crate) struct ModuleSource {
     pub original: String,
     script: Option<ScriptStyle>,
+    taro: Option<taro::Compiled>,
     #[cfg(feature = "lua-conversion")]
     converted: Option<fino_convert::ConvertedModule>,
 }
@@ -153,6 +156,7 @@ impl ModuleSource {
                 fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
             }
             ModuleId::Standard(module) => module.source().to_owned(),
+            ModuleId::Taro(library) => library.source().to_owned(),
             ModuleId::Inline(language) => files
                 .inline
                 .as_ref()
@@ -178,10 +182,16 @@ impl ModuleSource {
             {
                 Some(ScriptStyle::ExplicitOutput)
             }
+            // The last form of a Taro file is its value, whether or not the
+            // author means to show it.
+            Some("taro") if shebang_end.is_some() => Some(ScriptStyle::ExplicitOutput),
             _ => None,
         };
-        if !matches!(extension, Some("luau" | "lua")) {
-            return Err(format!("{}: expected a .luau or .lua file", path.display()));
+        if !extension.is_some_and(|extension| EXTENSIONS.contains(&extension)) {
+            return Err(format!(
+                "{}: expected a .luau, .lua or .taro file",
+                path.display()
+            ));
         }
         #[cfg(feature = "lua-conversion")]
         let converted = (extension == Some("lua"))
@@ -203,9 +213,17 @@ impl ModuleSource {
             // Keep the physical line number for checker and runtime diagnostics.
             original.drain(..end);
         }
+        let library = match id {
+            ModuleId::Taro(library) => Some(*library),
+            _ => None,
+        };
+        let taro = (extension == Some("taro"))
+            .then(|| taro::compile(library, path, &original))
+            .transpose()?;
         Ok(Self {
             original,
             script,
+            taro,
             #[cfg(feature = "lua-conversion")]
             converted,
         })
@@ -222,21 +240,34 @@ impl ModuleSource {
         if let Some(converted) = &self.converted {
             return &converted.luau;
         }
+        if let Some(taro) = &self.taro {
+            return &taro.luau;
+        }
         &self.original
     }
 
     /// The place in `original` that an offset in [`Self::luau`] stands for.
-    /// Conversion from Lua can add text, which moves what follows it.
+    /// Conversion from Lua can add text, which moves what follows it. The Luau
+    /// of a Taro file is another text altogether.
     pub fn original_offset(&self, offset: usize) -> usize {
         #[cfg(feature = "lua-conversion")]
         if let Some(converted) = &self.converted {
             return converted.source_offset(offset);
+        }
+        if let Some(taro) = &self.taro {
+            return taro.source_offset(offset);
         }
         offset
     }
 
     pub fn original_span(&self, span: Range<usize>) -> Range<usize> {
         self.original_offset(span.start)..self.original_offset(span.end)
+    }
+
+    /// The line of the Taro file for each line of [`Self::luau`]. Empty when the
+    /// lines are the same.
+    pub fn taro_lines(&self) -> Vec<i32> {
+        self.taro.as_ref().map_or_else(Vec::new, taro::Compiled::lines)
     }
 
     pub fn is_script(&self) -> bool {
@@ -253,13 +284,20 @@ impl ModuleSource {
         let environment = module_environment(lua, id, files)?;
         let prebuilt = match id {
             ModuleId::Standard(module) => stdlib::prebuilt(lua, *module, self.luau()),
+            ModuleId::Taro(library) if stdlib::uses_prebuilt(lua) => library.bytecode(),
             _ => None,
         };
         let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
             let chunk = lua.load(code).set_mode(mode).set_name(&chunk_name);
             load_chunk(lua, chunk, &environment)
         })?;
-        introspection::remember(lua, &environment, &chunk_name, self.luau())?;
+        taro::remap(lua, &function, &self.taro_lines())?;
+        // A Taro function has the line of its form, so look it up there.
+        let text = match self.taro {
+            Some(_) => &self.original,
+            None => self.luau(),
+        };
+        introspection::remember(lua, &environment, &chunk_name, text)?;
         if let ModuleId::File(path) = id {
             // Release the app data borrow before invoking caller code.
             let hook = lua
@@ -395,10 +433,15 @@ impl SourceFiles {
         if let Some(dependencies) = &self.dependencies {
             paths.insert(dependencies.path.clone());
         }
-        paths.extend(self.modules().into_iter().filter_map(|id| match id {
-            ModuleId::File(path) => Some(path),
-            ModuleId::Inline(_) | ModuleId::Standard(_) => None,
-        }));
+        if let Some(snapshots) = &self.snapshots {
+            for (id, source) in snapshots.lock().unwrap().iter() {
+                if let ModuleId::File(path) = id {
+                    paths.insert(path.clone());
+                }
+                let macros = source.taro.iter().flat_map(|taro| &taro.macros);
+                paths.extend(macros.cloned());
+            }
+        }
         paths.into_iter().collect()
     }
 
@@ -413,6 +456,11 @@ impl SourceFiles {
         }
         if stdlib::is_standard_path(spec) {
             return Err(stdlib::unknown_module(spec));
+        }
+        if taro::is_library_path(spec) {
+            return taro::LibraryId::named(spec)
+                .map(ModuleId::Taro)
+                .ok_or_else(|| taro::unknown_library(spec));
         }
         if matches!(importer, ModuleId::Standard(_)) {
             return Err(format!("unknown standard-library dependency {spec:?}"));
@@ -462,7 +510,7 @@ impl SourceFiles {
             module: id.clone(),
             project: match id {
                 ModuleId::File(_) => self.dependencies.as_ref().map(|deps| deps.path.clone()),
-                ModuleId::Inline(_) | ModuleId::Standard(_) => None,
+                ModuleId::Inline(_) | ModuleId::Standard(_) | ModuleId::Taro(_) => None,
             },
         }
     }
@@ -479,13 +527,6 @@ impl SourceFiles {
             .inline_at(importer)
             .map_or(importer, |source| source.anchor.as_path());
         resolve_recording(importer, spec, self.candidates.as_deref()).map(ModuleId::File)
-    }
-
-    pub fn modules(&self) -> Vec<ModuleId> {
-        self.snapshots
-            .as_ref()
-            .map(|s| s.lock().unwrap().keys().cloned().collect())
-            .unwrap_or_default()
     }
 
     pub fn read(&self, id: &ModuleId) -> Result<Arc<ModuleSource>, String> {
@@ -552,6 +593,14 @@ impl Drop for Loading<'_> {
     }
 }
 
+/// The export of a shipped module that this VM has loaded.
+pub(crate) fn loaded(lua: &Lua, id: &ModuleId) -> mlua::Result<Option<Value>> {
+    let key = SourceFiles::default().cache_key(id);
+    let cache = ModuleCache::for_vm(lua)?;
+    let value = cache.borrow::<ModuleCache>()?.values.get(&key).cloned();
+    Ok(value)
+}
+
 pub(crate) fn eval_file(lua: &Lua, path: &Path) -> mlua::Result<Value> {
     let id = ModuleId::file(path).map_err(Error::runtime)?;
     let files = SourceFiles::for_vm(lua, id.as_ref())?;
@@ -572,8 +621,26 @@ pub(crate) fn load_inline(
     source.map_err(Error::runtime)?.function(lua, &id, &files)
 }
 
+/// Whether the runner can give the chunk of an entry file `ctx` and `argv`.
+pub(crate) fn takes_arguments(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "luau" || extension == "taro")
+}
+
+/// What the file at `path` exports after it ran as a script. The last form of
+/// a Taro file is its value, and in a script that is seldom meant as exports.
+/// Only a table with a `main` function counts.
+pub(crate) fn exports_of_run(path: &Path, value: Value) -> Value {
+    let taro = path.extension().is_some_and(|extension| extension == "taro");
+    let has_main = |exports: &Table| matches!(exports.raw_get("main"), Ok(Value::Function(_)));
+    if taro && !value.as_table().is_some_and(has_main) {
+        return Value::Nil;
+    }
+    value
+}
+
 /// Load an entry file. With `run_args`, the runner is about to run this file:
-/// an unmarked Luau chunk runs with them as its `...`, whatever is cached, and
+/// an unmarked Luau or Taro chunk runs with them as its `...`, whatever is cached, and
 /// its result stays out of the cache. A later `require` gets the module that
 /// earlier ones got, or a new one. Without `run_args`, or with a `.lua` file,
 /// the file is a module like any other, and its chunk gets nothing.
@@ -587,7 +654,7 @@ pub(crate) fn prepare_entry(
     let key = files.cache_key(&id);
     let mut entry_source = None;
     let mut run_args = run_args;
-    let luau = id.as_ref().extension().is_some_and(|ext| ext == "luau");
+    let luau = takes_arguments(id.as_ref());
     if luau {
         let cache = ModuleCache::for_vm(lua)?;
         {
@@ -617,7 +684,11 @@ pub(crate) fn prepare_entry(
     } else {
         run_args = None;
     }
-    let value = eval_module(lua, &id, &files, entry_source, run_args)?;
+    let is_run = run_args.is_some();
+    let mut value = eval_module(lua, &id, &files, entry_source, run_args)?;
+    if is_run {
+        value = exports_of_run(id.as_ref(), value);
+    }
     Ok(PreparedEntry::Export { value, luau })
 }
 
@@ -671,7 +742,7 @@ fn eval_module(
             return Err(Error::runtime(script_import_error(path)));
         }
         let function = {
-            let _interpreted = matches!(id, ModuleId::Standard(_))
+            let _interpreted = matches!(id, ModuleId::Standard(_) | ModuleId::Taro(_))
                 .then(|| stdlib::interpreting(lua, source.luau()))
                 .flatten();
             source.function(lua, id, files)?
@@ -708,7 +779,7 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let require = lua.create_function(move |lua, spec: String| {
         let known =
             stdlib::Module::named(&spec).is_some_and(|module| !module.hidden_from(&importer));
-        if spec.starts_with('@') && !known {
+        if spec.starts_with('@') && !known && !taro::is_library_path(&spec) {
             let result = lua
                 .globals()
                 .get::<Function>("require")
