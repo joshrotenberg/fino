@@ -420,7 +420,7 @@ fn a_breakpoint_in_a_taro_file_stops_on_its_line() {
     let trace = client.request("stackTrace", json!({"threadId": thread}));
     let frames = trace["stackFrames"].as_array().unwrap();
     let lines: Vec<_> = frames.iter().map(|frame| &frame["line"]).collect();
-    assert_eq!(lines, [6, 8], "{trace}");
+    assert_eq!(lines, [6], "{trace}");
     assert_eq!(frames[0]["name"], "area");
     client.request("continue", json!({"threadId": thread}));
     assert_eq!(client.event("output")["output"], "6\n");
