@@ -519,7 +519,7 @@ impl<'a> Session<'a> {
         }
         match block.lang.as_str() {
             "luau" => self.luau(block),
-            "text" | "sh" if block.has("file") => {
+            "text" | "sh" | "clojure" if block.has("file") => {
                 let path = self.work.join(block.option("file").unwrap());
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, &block.body).unwrap();
