@@ -274,7 +274,9 @@ unsafe extern "C-unwind" {
 pub(crate) fn with_taro_line(message: String, chunk: &str, lines: &[i32]) -> String {
     let located = || {
         let is_name = |shown: &str| {
+            // The cut can go through a character.
             let end = shown.strip_prefix("...");
+            let end = end.map(|end| end.trim_start_matches(char::REPLACEMENT_CHARACTER));
             shown == chunk || end.is_some_and(|end| chunk.ends_with(end))
         };
         let (end, _) = message

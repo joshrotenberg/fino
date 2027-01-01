@@ -137,7 +137,7 @@ price.taro:4:17: TypeError: Expected this to be 'number', but got 'string'
 
 ## Test
 
-`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. It can do both, and then every function in the table is a case too.
+`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. It can do both, and then every function in the table is a case too. A `.test.luau` file beside a `.test.taro` file of the same name does not run, because the `taro` command writes its output there.
 
 <!-- sample: file=area_test.taro -->
 
@@ -164,5 +164,5 @@ PASS area_test.taro::multiplies
 
 - The prompt, `fino -e` and `fino repl` take Luau. `fino -i FILE` runs a Taro file and then opens the Luau prompt.
 - `fino` does not format Taro and has no `taro` commands such as `new` and `add`.
-- An executable holds the generated Luau and no Taro source, so `:source` in its prompt has nothing to show.
+- An executable holds the generated Luau and no Taro source, so `:source` in its prompt cannot show a function of a Taro file.
 - Macros run while a file compiles, apart from the script. They cannot read files, use the context or change Luau's libraries. Their `print` writes to standard error.

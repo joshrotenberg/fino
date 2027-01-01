@@ -563,7 +563,7 @@ fn load_parsed(
                 match source {
                     // Its functions have the lines of a Taro file, which the
                     // payload does not hold.
-                    Some(_) if !taro_lines.is_empty() => {}
+                    _ if !taro_lines.is_empty() => {}
                     Some(source) => {
                         introspection::remember(lua, &environment, &chunk_name, source)?;
                     }

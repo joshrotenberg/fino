@@ -258,7 +258,8 @@ fn discover(path: &Path, interrupt: &InterruptHandle) -> mlua::Result<Vec<PathBu
                 let path = entry.path();
                 // The Luau that `taro` wrote beside a Taro file is that suite.
                 let written = path.extension() == Some(OsStr::new("luau"))
-                    && path.with_extension("taro").is_file();
+                    && fs::symlink_metadata(path.with_extension("taro"))
+                        .is_ok_and(|taro| taro.is_file());
                 if !written {
                     paths.push(path);
                 }
