@@ -2,8 +2,10 @@
 name = "fino-convert"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100.1"
 license.workspace = true
-publish = false
+description = "Converts Lua source to Luau for the Fino runtime"
+repository = "https://github.com/joshrotenberg/fino"
 
 [dependencies]
 full_moon = { version = "3.1.0", features = ["lua54", "luau"] }

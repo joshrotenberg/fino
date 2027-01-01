@@ -560,8 +560,8 @@ fn run_in_vm(
     let (path, task, file, environment) = match program {
         Program::File(path, task) => {
             let file = interrupt.run(|| {
-                if task.is_some() {
-                    fino::load_file(lua, path).map(Some)
+                if let Some(name) = task {
+                    load_task_file(lua, path, name).map(Some)
                 } else {
                     fino::load_file_for_run(lua, path, &ctx, &argv)
                 }
@@ -762,8 +762,8 @@ fn run_project_plan(
                 let args = if name == selected { argv } else { &[] };
                 let execute = || {
                     let argv = arguments(lua, args)?;
-                    let loaded = if select.is_some() {
-                        Some(fino::load_file(lua, file)?)
+                    let loaded = if let Some(name) = select {
+                        Some(load_task_file(lua, file, name)?)
                     } else {
                         fino::load_file_for_run(lua, file, &ctx, &argv)?
                     };
@@ -858,6 +858,17 @@ fn arguments(lua: &Lua, args: &[OsString]) -> mlua::Result<Table> {
         argv.raw_set(index + 1, lua.create_string(arg.as_encoded_bytes())?)?;
     }
     Ok(argv)
+}
+
+fn load_task_file(lua: &Lua, path: &Path, name: &OsStr) -> mlua::Result<LoadedFile> {
+    fino::load_file_for_task(lua, path)?.ok_or_else(|| {
+        mlua::Error::runtime(format!(
+            "{}: no task {name:?}, because the file returned nothing. \
+             Return a table with a `tasks` table from it, or run it without a task name \
+             (in fino.toml, remove `task`)",
+            path.display()
+        ))
+    })
 }
 
 fn entry_function(

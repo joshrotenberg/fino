@@ -1,0 +1,12 @@
+# release-plz puts this body under the `Unreleased` heading of CHANGELOG.md, so the
+# entries written there move to the new version. It lists no commits.
+[changelog]
+header = ""
+body = """
+## {{ version }} - {{ timestamp | date(format="%Y-%m-%d") }}
+"""
+trim = false
+
+[git]
+conventional_commits = true
+filter_unconventional = false

@@ -103,7 +103,7 @@ type PendingSocket = {
     read poll_receive: () -> (WebSocketMessage?, boolean),
     read ready: Event?,
 }
-type PendingHandshake = {read poll_open: () -> PendingSocket?, read ready: Event?}
+type PendingHandshake = {read poll_open: () -> PendingSocket?, read close: (() -> ())?, read ready: Event?}
 type PendingSocketListener = {
     read url: string,
     read poll_accept: () -> PendingSocket?,
@@ -448,7 +448,7 @@ local function websocket(ctx: Context, scope: task.Scope, url: string): WebSocke
     local provider = assert(ctx.http, "host does not provide HTTP")
     local connect = assert(provider.websocket, "host does not provide WebSocket connections")
     local pending = connect(scope.resource_owner(), url)
-    return websocketHandle(scope, await(scope, pending.poll_open, pending.ready))
+    return websocketHandle(scope, await(scope, pending.poll_open, pending.ready, pending.close))
 end
 
 local function listen_websocket(ctx: Context, scope: task.Scope, port: number?): WebSocketListener

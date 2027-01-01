@@ -1,6 +1,6 @@
 # Fino notice drafts
 
-Run the generator on macOS or Linux with Python 3.11+ and a native Rust 1.100.1 rustup toolchain. Ubuntu 24.04 x86_64 generates both in the candidate workflow, and macOS arm64 gives the same notices. Cargo also needs an existing offline index and cache for the locked graph. Pass the cache directory containing the published `.crate` files, usually a directory beneath Cargo's `registry/cache`. Populate the cache with `cargo +1.100.1 fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu`. Set `crate_cache` to the registry archive directory and `new_draft_dir` to the desired output path.
+Run the generator on macOS or Linux with Python 3.11+ and a native Rust 1.100.1 rustup toolchain. Ubuntu 24.04 x86_64 generates both in the release build workflow, and macOS arm64 gives the same notices. Cargo also needs an existing offline index and cache for the locked graph. Pass the cache directory containing the published `.crate` files, usually a directory beneath Cargo's `registry/cache`. Populate the cache with `cargo +1.100.1 fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu`. Set `crate_cache` to the registry archive directory and `new_draft_dir` to the desired output path.
 
 ```sh
 rust_toolchain=$(rustc +1.100.1 --print sysroot)
@@ -18,7 +18,7 @@ The output directory must be new and its parent must exist. One run produces thr
 | `*.draft.txt` | The same texts with review context and open questions. |
 | `*.source-map.json` | The source, digest and role of each component and text. |
 
-To approve the notices, check the two generated `.txt` files in as `release/notices/macos-arm64.txt` and `release/notices/linux-x86_64.txt`. The candidate workflow compares them with a fresh run, so change a text through `inputs.json` or `curated-inputs.json`, not by hand. [Packaging inputs](../README.md)
+To approve the notices, check the two generated `.txt` files in as `release/notices/macos-arm64.txt` and `release/notices/linux-x86_64.txt`. The release build workflow compares them with a fresh run, so change a text through `inputs.json` or `curated-inputs.json`, not by hand. [Packaging inputs](../README.md)
 
 Use a clean Cargo registry source directory. Extra files, including profiling output from prior builds, cause verification to stop. An isolated `CARGO_HOME` populated by the fetch command above supplies a fresh source directory.
 

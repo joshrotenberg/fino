@@ -8,7 +8,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 - `@fino/cli` reads the arguments, options and subcommands of a script. A table describes them, and `cli.parse` returns a typed table, prints the help and reports a wrong command line with status 2. `fino check` knows the type of each value and reports a mistake in the description. [Parse options](docs/guide/arguments.md#parse-options)
 
-## 0.1.0
+## 0.1.0 - 2027-01-01
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)
 
@@ -94,12 +94,15 @@ The first release, a preview of the Luau runtime and project automation. The cha
 
 ### Fixed
 
-- Cancelling a task that waits in `http.request` closes the connection. A request with a large response used to count toward the limit of 32 until its scope ended. [`http.request`](docs/reference/http.md#httprequest)
+- `io.read`, `io.read_line` and `io.read_all` no longer lose input when a `task.with_timeout` limit passes during the read. The next read returns it. [Input and output](docs/reference/io.md)
+- Cancelling a task that waits in `http.request` or `http.websocket` closes the connection. A request with a large response and a WebSocket that was not open yet used to count toward the limit of 32 until their scope ended. [`http.request`](docs/reference/http.md#httprequest)
 - FTS5 full-text tables in `@fino/sqlite` can be written and searched, and R*Tree tables can be created. Both raised `authorization denied` or `not authorized`. [Full-text search](docs/sqlite.md#search-text)
 - The SQL function `fts3_tokenizer` raises `not authorized` in `@fino/sqlite`. It takes a native address, so a script could crash the process with it.
 - `db:execute` and `tx:execute` in `@fino/sqlite` return `0` after a statement that changes no rows, such as `CREATE TABLE`. They returned the count of an earlier statement.
 - In `@fino/sqlite`, a transaction on one connection can run inside a transaction on another. Using a connection inside its own transaction raises an error that says to use the argument of the callback, where it was `error borrowing userdata` or `mutable callback called recursively`.
-- On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino check` can follow deeply nested types. It had 1 MiB.
+- On Windows the `fino` command has an 8 MiB main stack, as on Linux and macOS, so `fino build` and the REPL can parse deeply nested source. It had 1 MiB.
+- `fino check` and the checker of the Rust embedding API run on a thread with an 8 MiB stack. An ordinary script overflowed the stack of a caller that had 1 MiB, such as with `ulimit -s 1024` or on a thread of a Rust host.
 - `process.spawn_pty` on macOS no longer loses the output of a program that ends before the script reads it. [Pseudoterminals](docs/live-child.md#pseudoterminals)
 - On macOS and Linux, the `process` functions run an executable script without a `#!` line with `/bin/sh`, as a shell does. Some of them raised `Exec format error`.
+- A task name on a plain script, as in `fino task FILE NAME` or `task = "NAME"` in `fino.toml`, raises an error that says the file has no such task and what to do. It used to ask for a module export table.
 - Closing a TLS 1.3 stream after `shutdown_write()` no longer resets the connection and discards the end of what was written.
