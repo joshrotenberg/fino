@@ -8,7 +8,7 @@ stdout = "a.pdf -> pdf/\nb.JPG -> jpg/\n2 files to move (add --write)\n"
 
 [[case]]
 name = "moves with --write"
-args = ["--write", "inbox"]
+args = ["inbox", "--write"]
 stdout = """
 my photo.JPG -> jpg/
 site.tar.gz -> gz/
@@ -60,4 +60,4 @@ stderr = "p.git/hooks belongs to Git\n"
 [[case]]
 name = "usage"
 status = 2
-stderr = "usage: organize-by-type.luau [--write] DIRECTORY\n"
+stderr = "organize-by-type: DIRECTORY is required\nusage: organize-by-type [OPTIONS] DIRECTORY\ntry 'organize-by-type --help'\n"

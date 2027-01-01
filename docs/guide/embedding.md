@@ -4,16 +4,18 @@ A Rust program can load Fino modules into its own Luau VM, call their functions 
 
 ## Add the dependency and call a function
 
-If your Rust project and the `fino` checkout share a parent directory, add this to your project’s `Cargo.toml`.
+Add this to your project’s `Cargo.toml`.
 
 ```toml
 [dependencies]
-fino = { path = "../fino/crates/fino" }
+fino = "0.1"
 ```
 
-SQLite and MCP support are on by default and add their dependencies to your build. Leave them out with `default-features = false, features = ["host"]`, and keep one of them with `features = ["sqlite"]` or `features = ["mcp"]` in place of `["host"]`.
+To use a checkout that shares a parent directory with your project, write `fino = { path = "../fino/crates/fino" }`.
 
-Keep the checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at the checkout root. A build for another target needs the C and C++ toolchain for the host as well. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
+SQLite and MCP support are on by default and add their dependencies to your build. Leave them out with `default-features = false, features = ["host"]`, and keep one of them with `features = ["sqlite"]` or `features = ["mcp"]` in place of `["host"]`. Fino 0.1.0 has no `host` feature, and `default-features = false` alone leaves both out there.
+
+Keep such a checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at its root. A build for another target needs the C and C++ toolchain for the host as well. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
 
 Run the embedding example from the Fino checkout root.
 
@@ -43,7 +45,7 @@ The `host` feature holds everything that needs an operating system: processes, H
 fino = { path = "../fino/crates/fino", default-features = false }
 ```
 
-That build has the VM, the module loader, the type checker, `InterruptHandle`, bundles, the inline prompt behind `Repl`, and the modules that work on values: `array`, `base64`, `csv`, `gzip`, `hash`, `json`, `jsonrpc`, `path`, `regex`, `sse`, `task`, `time`, `toml` and `yaml`. `standard_io`, `environment` and `native_paths` make `ctx.io`, `ctx.env` and `ctx.path`. `standard_context` gives `ctx.task`, whose waits sleep in steps of at most 5 ms, and a `ctx.process` that holds only `exit`. Every module can still be required and checked. A call that needs a provider or a function the context lacks raises an error that says so, such as `process provider does not support process.run`.
+That build has the VM, the module loader, the type checker, `InterruptHandle`, bundles, the inline prompt behind `Repl`, and the modules that work on values: `array`, `base64`, `csv`, `gzip`, `hash`, `json`, `jsonrpc`, `path`, `regex`, `sse`, `task`, `time`, `toml` and `yaml`. `standard_io`, `environment` and `native_paths` make `ctx.io`, `ctx.env` and `ctx.path`. With the first two, `cli` works too. `standard_context` gives `ctx.task`, whose waits sleep in steps of at most 5 ms, and a `ctx.process` that holds only `exit`. Every module can still be required and checked. A call that needs a provider or a function the context lacks raises an error that says so, such as `process provider does not support process.run`.
 
 Add `features = ["files"]` for `disk_filesystem`, which gives `ctx.fs` without `fs.watch`.
 

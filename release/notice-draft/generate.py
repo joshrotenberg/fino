@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-FINO_VERSION = "0.1.0"
+FINO_VERSION = tomllib.loads((ROOT / "crates/fino/Cargo.toml").read_text())["package"]["version"]
 RUST_VERSION = "1.100.1"
 RUST_COMMIT = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"
 # From https://static.rust-lang.org/dist/channel-rust-1.100.1.toml. Rustup writes its
@@ -79,6 +79,15 @@ def verify_native_sources(inputs):
         fingerprint.update(name + b"\0" + hashlib.sha256(data).digest())
     if fingerprint.hexdigest() != inputs["sha256"]:
         raise ValueError("native Luau source inputs differ from the audited tree")
+
+
+def locked_packages():
+    """Read Cargo.lock, which must match its pin in everything but the versions of Fino's crates."""
+    data = (ROOT / "Cargo.lock").read_bytes().replace(b"\r\n", b"\n")
+    own = rb'(name = "fino(?:-convert)?"\nversion = )"[^"]+"'
+    if digest(re.sub(own, rb'\1"0.1.0"', data)) != LOCK_SHA256:
+        raise ValueError("pinned checkout input changed: Cargo.lock")
+    return tomllib.loads(data.decode())["package"]
 
 
 def pinned_checkout_bytes(path, expected):
@@ -684,8 +693,7 @@ def main():
             "revision": run(["git", "rev-parse", "HEAD"], env),
             "dirty": bool(run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], env)),
         }
-        lock = pinned_checkout_bytes(ROOT / "Cargo.lock", LOCK_SHA256)
-        locked = {(p["name"], p["version"]): p for p in tomllib.loads(lock.decode())["package"]}
+        locked = {(p["name"], p["version"]): p for p in locked_packages()}
         inputs = load_inputs()
         curated_texts = load_curated_texts()
         packages = {}

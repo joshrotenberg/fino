@@ -2,7 +2,7 @@ job = "HTTP and networking"
 
 [[case]]
 name = "release with files"
-args = ["--base-url", "{http}/", "acme/tool"]
+args = ["acme/tool", "--base-url", "{http}/"]
 env = { GITHUB_TOKEN = "" }
 stdout = """
 v1.2.0 2026-01-02
@@ -48,7 +48,11 @@ stderr_contains = 'GitHub returned 403 for acme/tool: {"message":"API rate limit
 name = "repository without an owner"
 args = ["tool"]
 status = 2
-stderr = "usage: github-releases.luau [--base-url URL] OWNER/REPO\n"
+stderr = """
+github-releases: OWNER/REPO: expected OWNER/REPO, got 'tool'
+usage: github-releases [OPTIONS] OWNER/REPO
+try 'github-releases --help'
+"""
 
 [[case]]
 name = "release without a date"

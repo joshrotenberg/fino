@@ -6,6 +6,7 @@
 -- other tools, such as `.hg` and `.svn`, is not known and not protected.
 -- Usage: fino clean-build-dirs.luau [--delete] DIRECTORY
 -- Replaces: `find . -type d \( -name target -o -name node_modules -o -name dist \) -prune -exec rm -rf {} +` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -13,9 +14,12 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local delete = argv[1] == "--delete"
-if #argv ~= (if delete then 2 else 1) then process.exit(ctx, 2, "usage: clean-build-dirs.luau [--delete] DIRECTORY") end
-local root = argv[#argv]
+local args = cli.parse(ctx, argv, {
+    name = "clean-build-dirs",
+    arguments = {directory = cli.string({help = "Where to look"})},
+    options = {delete = cli.flag({help = "Delete what was found"})},
+})
+local delete, root = args.delete, args.directory
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(directory: string, levels: number): boolean
     local ok, head = pcall(fs.metadata, ctx, path.join(ctx, directory, "HEAD"))

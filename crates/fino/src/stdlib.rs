@@ -146,6 +146,7 @@ pub(crate) fn interpreting<'lua>(lua: &'lua mlua::Lua, source: &str) -> Option<I
 pub(crate) enum Module {
     Array,
     ArraySort,
+    Cli,
     ContextCheck,
     Csv,
     Fs,
@@ -189,6 +190,7 @@ impl Module {
         match spec {
             "@fino/array" => Some(Self::Array),
             "@fino/array-sort" => Some(Self::ArraySort),
+            "@fino/cli" => Some(Self::Cli),
             "@fino/context-check" => Some(Self::ContextCheck),
             "@fino/csv" => Some(Self::Csv),
             "@fino/fs" => Some(Self::Fs),
@@ -244,6 +246,7 @@ impl Module {
         match self {
             Self::Array => "@fino/array.luau",
             Self::ArraySort => "@fino/array-sort.luau",
+            Self::Cli => "@fino/cli.luau",
             Self::ContextCheck => "@fino/context-check.luau",
             Self::Csv => "@fino/csv.luau",
             Self::Fs => "@fino/fs.luau",
@@ -331,6 +334,7 @@ impl Module {
         match self {
             Self::Array => include_str!("../stdlib/array.luau"),
             Self::ArraySort => include_str!("../stdlib/array-sort.luau"),
+            Self::Cli => include_str!("../stdlib/cli.luau"),
             Self::ContextCheck => include_str!("../stdlib/context-check.luau"),
             Self::Csv => include_str!("../stdlib/csv.luau"),
             Self::Fs => include_str!("../stdlib/fs.luau"),

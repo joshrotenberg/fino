@@ -5,6 +5,7 @@
 -- A log over KEEP is deleted also when a lower number is free.
 -- Usage: fino log-rotate.luau [--write] FILE KEEP
 -- Replaces: `for n in 2 1; do [ -e app.log.$n ] && mv -f app.log.$n app.log.$((n + 1)); done; mv app.log app.log.1` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -12,13 +13,18 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local write = argv[1] == "--write"
-if #argv ~= (if write then 3 else 2) then
-    process.exit(ctx, 2, "usage: log-rotate.luau [--write] FILE KEEP")
+local args = cli.parse(ctx, argv, {
+    name = "log-rotate",
+    arguments = {
+        file = cli.string({help = "The log"}),
+        keep = cli.integer({help = "How many old logs to keep, from 1 to 99"}),
+    },
+    options = {write = cli.flag({help = "Rotate the log, not only show the plan"})},
+})
+local write, file, keep = args.write, args.file, args.keep
+if keep < 1 or keep > 99 then
+    process.exit(ctx, 2, `KEEP must be a whole number from 1 to 99, not {keep}`)
 end
-local file = argv[#argv - 1]
-local keep = tonumber(string.match(argv[#argv], "^[1-9]%d?$"))
-    or process.exit(ctx, 2, `KEEP must be a whole number from 1 to 99, not "{argv[#argv]}"`)
 
 local log = fs.metadata(ctx, file)
 if log == nil or log.kind ~= "file" then

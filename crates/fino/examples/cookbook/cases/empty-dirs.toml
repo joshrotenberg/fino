@@ -13,7 +13,7 @@ photos{sep}2024
 
 [[case]]
 name = "deletes with --delete"
-args = ["--delete", "photos"]
+args = ["photos", "--delete"]
 files = { "photos/old trip/raw/" = "", "photos/new/raw/" = "", "photos/new/a.jpg" = "a" }
 stdout = """
 photos{sep}new{sep}raw
@@ -55,4 +55,4 @@ stderr = "p.git/refs belongs to Git\n"
 name = "usage"
 args = ["--delete"]
 status = 2
-stderr = "usage: empty-dirs.luau [--delete] DIRECTORY\n"
+stderr = "empty-dirs: DIRECTORY is required\nusage: empty-dirs [OPTIONS] DIRECTORY\ntry 'empty-dirs --help'\n"

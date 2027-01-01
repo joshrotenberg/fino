@@ -1,0 +1,45 @@
+# https://release-plz.dev/docs/config
+
+[workspace]
+# Publish and tag only when the release pull request merges, not on every push to main.
+release_always = false
+semver_check = false
+pr_labels = ["release"]
+# Marking it ready starts release-build.yml on it.
+pr_draft = true
+# Adds the version heading. Entries are written by hand under `Unreleased`.
+changelog_config = "cliff.toml"
+
+[[package]]
+name = "fino"
+changelog_path = "CHANGELOG.md"
+git_tag_name = "v{{ version }}"
+# The tag starts release.yml. It uploads the archives to this draft, then publishes it.
+git_release_name = "Fino {{ version }}"
+git_release_draft = true
+git_release_body = """
+Fino is a standalone Luau runtime for scripts, project automation and agent tools. It is a preview: names and options can still change between releases.
+
+[What changed](https://github.com/joshrotenberg/fino/blob/v{{ version }}/CHANGELOG.md) · [Documentation](https://joshrotenberg.com/fino/)
+
+## Install
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/joshrotenberg/fino/releases/download/v{{ version }}/fino-installer.sh | sh
+```
+
+| System | Archive |
+| --- | --- |
+| macOS 15 or newer, Apple silicon | `fino-aarch64-apple-darwin.tar.gz` |
+| Linux, x86-64, glibc 2.34 or newer | `fino-x86_64-unknown-linux-gnu.tar.gz` |
+
+`sha256.sum` has the checksums. The macOS binary is not notarized by Apple. [Install guide](https://joshrotenberg.com/fino/guide/install.html)
+"""
+
+# A dependency of `fino`. Its changes are in the changelog of `fino`, and a tag of
+# its own would start release.yml.
+[[package]]
+name = "fino-convert"
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false

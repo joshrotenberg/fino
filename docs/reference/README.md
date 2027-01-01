@@ -40,6 +40,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 
 - [array](array.md): Map, filter, group and sort arrays without changing the input. Exports `map`, `filter`, `group_by`, `sort`.
 - [base64](base64.md): Encode bytes as Base64 text and decode them again. Exports `encode`, `decode`.
+- [cli](cli.md): Describe a command line in a table and read it into a typed table. Exports `parse`, `try_parse`, `command`, `flag`, `string`, `number`, `integer`, `choice`, `custom`, `list`.
 - [csv](csv.md): Read and write CSV as arrays of string rows. Exports `encode`, `decode`.
 - [env](env.md): Read environment variables. Exports `get`, `names`.
 - [fs](fs.md): Read, write, copy, move, find and watch files and directories. Exports `read`, `read_bounded`, `read_lines`, `write`, `write_new`, `remove_file`, `copy_file`, `move_file`, `symlink`, `read_link`, `hard_link`, `mkdir`, `rmdir`, `copy_dir`, `metadata`, `list`, `walk`, `temp_dir`, `temp_file`, `glob`, `watch`.

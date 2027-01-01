@@ -5,6 +5,7 @@
 -- Exits with 1 when there is no release, and 2 for wrong usage.
 -- Usage: fino github-releases.luau [--base-url URL] OWNER/REPO
 -- Replaces: `curl -fsS https://api.github.com/repos/OWNER/REPO/releases/latest | jq -r .tag_name` (shell)
+local cli = require("@fino/cli")
 local env = require("@fino/env")
 local host = require("@fino/host")
 local http = require("@fino/http")
@@ -13,16 +14,19 @@ local json = require("@fino/json")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local usage = "usage: github-releases.luau [--base-url URL] OWNER/REPO"
-local base = "https://api.github.com"
-local repository = argv[1]
-if repository == "--base-url" then
-    base = string.gsub(argv[2] or process.exit(ctx, 2, usage), "/+$", "")
-    repository = argv[3]
+local function repositoryName(text: string): string
+    return if string.find(text, "^[%w._-]+/[%w._-]+$") then text else error(`expected OWNER/REPO, got '{text}'`, 0)
 end
-if repository == nil or string.find(repository, "^[%w._-]+/[%w._-]+$") == nil then
-    process.exit(ctx, 2, usage)
-end
+
+local args = cli.parse(ctx, argv, {
+    name = "github-releases",
+    about = "Print the latest release of a GitHub repository, with its date and files.",
+    arguments = {repository = cli.custom(repositoryName, {placeholder = "OWNER/REPO"})},
+    options = {
+        base_url = cli.string({default = "https://api.github.com", placeholder = "URL", help = "The API of another GitHub server"}),
+    },
+})
+local base, repository = string.gsub(args.base_url, "/+$", ""), args.repository
 
 local headers: {http.Header} = {
     {name = "accept", value = "application/vnd.github+json"},

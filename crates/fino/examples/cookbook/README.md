@@ -152,7 +152,7 @@ For wrong usage, a script says what is wrong on stderr, without a stack tracebac
 
 | Script | What it does | Command | Replaces |
 | --- | --- | --- | --- |
-| [flags](flags.luau) | Parse flags and positional arguments, and print help. | `fino flags.luau [--shout] [--times N] NAME` | the `argparse` preamble of a Python script |
+| [flags](flags.luau) | Read options and an argument, and print help and errors. | `fino flags.luau [--shout] [--times N] [--style STYLE] NAME` | the `argparse` preamble of a Python script |
 | [invoice-total](invoice-total.luau) | Total an item,quantity,price CSV file and add tax, in whole cents. | `fino invoice-total.luau FILE TAX_PERCENT` | `awk -F, '{s += $2 * $3} END {printf "%.2f\n", s * 1.19}' invoice.csv` (shell) |
 | [junit-summary](junit-summary.luau) | List failed tests and the total time from `go test -json`, and fail when any failed. | `go test -json ./... \| fino junit-summary.luau` | `jq -r 'select(.Action == "fail" and .Test) \| .Package + " " + .Test'` (shell) |
 | [mcp-notes](mcp-notes.luau) | An MCP tool that finds the lines with a word in a notes file below its root. | `fino --mcp mcp serve --root NOTES_DIRECTORY mcp-notes.luau` | a FastMCP server with a `search_notes` tool around `Path.read_text` (Python) |

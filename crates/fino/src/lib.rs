@@ -543,4 +543,28 @@ end)
         )
         .call::<()>((ctx, cfg!(feature = "files")))
     }
+
+    #[test]
+    fn a_command_line_is_parsed_without_an_operating_system() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        ctx.raw_set("env", environment(&lua, |_| None)?)?;
+        let io = lua.create_table()?;
+        io.raw_set("write", lua.create_function(|_, _: mlua::Value| Ok(()))?)?;
+        ctx.raw_set("io", io)?;
+        let parse = script(
+            &lua,
+            r#"
+local ctx, argument = ...
+local cli = require("@fino/cli")
+return cli.parse(ctx, {argument}, {name = "tool", arguments = {count = cli.integer({})}}).count
+"#,
+        );
+        assert_eq!(parse.call::<i64>((&ctx, "3"))?, 3);
+        for (argument, status) in [("--help", 0), ("many", 2)] {
+            let error = parse.call::<()>((&ctx, argument)).unwrap_err();
+            let exit = ScriptExit::from_error(&error).expect("an exit");
+            assert_eq!(exit.status(), status, "{error}");
+        }
+        Ok(())
+    }
 }
