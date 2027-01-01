@@ -2,11 +2,11 @@
 name = "fino"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.100.1"
 license.workspace = true
 description = "A Luau runtime for scripts, project automation and agent tools"
 repository = "https://github.com/joshrotenberg/fino"
 homepage = "https://joshrotenberg.com/fino/"
-readme = "../../README.md"
 keywords = ["luau", "lua", "runtime", "scripting", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 

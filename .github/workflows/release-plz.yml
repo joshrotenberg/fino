@@ -32,6 +32,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.COMMITTER_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # A second run skips a published crate, and with it the tag that is missing.
+      - name: Check that a published version has its tag
+        if: ${{ !cancelled() }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fino/Cargo.toml)
+          published=$(curl -sS --retry 3 https://index.crates.io/fi/no/fino)
+          if grep -qF "\"vers\":\"$version\"" <<< "$published" &&
+            ! git ls-remote --exit-code origin "refs/tags/v$version"; then
+            echo "::error::fino $version is on crates.io without the tag v$version. See release/README.md."
+            exit 1
+          fi
 
   release-pr:
     if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'

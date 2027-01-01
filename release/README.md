@@ -2,17 +2,19 @@
 
 Two tools make a release. [release-plz](https://release-plz.dev) decides the version and makes the tag. [cargo-dist](https://axodotdev.github.io/cargo-dist/) makes the GitHub release.
 
-1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change. A change outside `crates/` opens no release on its own. It goes out with the next one.
+1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change. A change only in `vendor`, `docs`, `release` or `.github` opens no release on its own. It goes out with the next one.
 2. Mark that pull request ready. This starts [release-build.yml](../.github/workflows/release-build.yml) on it, which builds, tests and packs the two crates and both archives in about 30 minutes. Merge only when it passes: a version on crates.io cannot be replaced.
-3. Merging the pull request is the release. release-plz publishes `fino-convert` and `fino` to crates.io, creates the tag `v<version>` and makes a draft GitHub release with the text from [release-plz.toml](../release-plz.toml).
+3. Merging the pull request is the release. release-plz recognizes it by its branch, whose name starts with `release-plz-`. Do not use that prefix for other work. release-plz publishes `fino-convert` and `fino` to crates.io, creates the tag `v<version>` and makes a draft GitHub release with the text from [release-plz.toml](../release-plz.toml).
 4. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It runs `release-build.yml` again on the tagged commit, makes the install script and `sha256.sum`, uploads them with the archives to the draft and publishes it.
 
 | Problem | What to do |
 | --- | --- |
-| The `release` job of step 3 failed | Run it again. It skips a crate that is already published. Do not wait for the next push to `main`: release-plz releases only from the run of the merge commit. |
-| A job of step 4 failed | The GitHub release stays a draft. Run the failed jobs again. If the upload stopped part-way, delete the files of the draft first. |
-| The draft is missing | Create it with `gh release create v<version> --draft --verify-tag`. |
-| The commit itself is at fault | Fix it on `main` and release the next version. |
+| The `release` job failed before `fino` was on crates.io | Run it again. It skips `fino-convert` if that is already published. |
+| The `release` job failed after `fino` was on crates.io, and the tag is missing | Running it again does not help. Create the tag on the merge commit with your own account: `git tag v<version> <commit>` and `git push origin v<version>`. Then create the draft as in the next row. |
+| The draft is missing | `gh release create v<version> --draft --verify-tag --title "Fino <version>"` |
+| A job of `release.yml` failed | The GitHub release stays a draft. Run the failed jobs again. If the upload stopped part-way, delete the files of the draft first. |
+| The commit is at fault, and `fino` is not on crates.io | Merge the fix from a branch whose name starts with `release-plz-`, such as `release-plz-fix`. Its merge releases the same version. release-plz opens no new pull request for a version that is on `main` and not published. |
+| The commit is at fault, and `fino` is on crates.io | Fix it on `main` and release the next version. |
 
 Do not edit `release.yml`. Change `dist-workspace.toml` and run `dist generate` with the version of cargo-dist that the file names. Every pull request runs `dist plan`, which fails when the two differ.
 

@@ -43,9 +43,11 @@ fn main() {
     let outside = Outside::find();
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed={}", outside.lock.display());
-    // `src/cli_doc.rs` includes the pages.
-    let reference = env::current_dir().unwrap().join(&outside.reference);
-    println!("cargo::rustc-env=FINO_REFERENCE={}", reference.display());
+    // `src/cli_doc.rs` includes the pages, with a path that starts at `src`.
+    println!(
+        "cargo::rustc-env=FINO_REFERENCE=../{}",
+        outside.reference.display()
+    );
     let lock = fs::read_to_string(&outside.lock).expect("read Cargo.lock");
     build_analyzer(&outside.analyzer, &lock);
     compile_standard_modules();

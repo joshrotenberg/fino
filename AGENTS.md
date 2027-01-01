@@ -104,4 +104,4 @@ Get the maintainer's explicit approval before any of these:
 
 - Deleting a branch you did not create, closing another person's issue, or force-pushing.
 - Changing repository settings, branch protection, secrets or workflow permissions.
-- Publishing a release, a tag or a package. Merging the pull request with the label `release` does all three. [Release steps](release/README.md)
+- Publishing a release, a tag or a package. Merging a pull request from a branch that starts with `release-plz-` does all three. [Release steps](release/README.md)
