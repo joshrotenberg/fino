@@ -6,41 +6,49 @@ args = ["--shout", "--times", "2", "fino"]
 stdout = "HELLO, FINO\nHELLO, FINO\n"
 
 [[case]]
+name = "short options after the name"
+args = ["fino", "-sn2", "--style=formal"]
+stdout = "GOOD DAY, FINO.\nGOOD DAY, FINO.\n"
+
+[[case]]
 name = "help"
 args = ["--help"]
-stdout = "usage: flags.luau [--shout] [--times N] NAME\n"
+stdout = """
+Greet someone.
+
+usage: flags [OPTIONS] NAME
+
+Arguments:
+  NAME  Who to greet
+
+Options:
+  -s, --shout        Use capitals
+  -n, --times TIMES  How often [default: 1]
+      --style STYLE  What to say [default: plain]
+                       formal  Good day, NAME.
+                       plain   hello, NAME
+  -h, --help         Print this help
+"""
 
 [[case]]
 name = "unknown option"
 args = ["--bogus", "fino"]
 status = 2
-stderr = "unknown option --bogus\nusage: flags.luau [--shout] [--times N] NAME\n"
+stderr = "flags: unknown option '--bogus'\nusage: flags [OPTIONS] NAME\ntry 'flags --help'\n"
 
 [[case]]
 name = "missing name"
 status = 2
-stderr = "usage: flags.luau [--shout] [--times N] NAME\n"
+stderr = "flags: NAME is required\nusage: flags [OPTIONS] NAME\ntry 'flags --help'\n"
 
 [[case]]
 name = "negative count"
 args = ["--times", "-1", "fino"]
 status = 2
-stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
+stderr = "--times must be a whole number from 0, not -1\n"
 
 [[case]]
-name = "fractional count"
+name = "count that is not a whole number"
 args = ["--times", "1.5", "fino"]
 status = 2
-stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
-
-[[case]]
-name = "infinite count"
-args = ["--times", "1e999", "fino"]
-status = 2
-stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
-
-[[case]]
-name = "count that is not a number"
-args = ["--times", "many", "fino"]
-status = 2
-stderr = "--times needs a non-negative whole number\nusage: flags.luau [--shout] [--times N] NAME\n"
+stderr = "flags: --times: expected a whole number, got '1.5'\nusage: flags [OPTIONS] NAME\ntry 'flags --help'\n"

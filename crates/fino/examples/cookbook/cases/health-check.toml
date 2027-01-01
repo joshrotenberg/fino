@@ -35,12 +35,20 @@ path = "/fine"
 name = "timeout that is not a number"
 args = ["--timeout", "soon", "{http}/"]
 status = 2
-stderr = "--timeout needs a number of seconds\n"
+stderr = """
+health-check: --timeout: expected a number, got 'soon'
+usage: health-check [OPTIONS] URL...
+try 'health-check --help'
+"""
 
 [[case]]
 name = "no URL"
 status = 2
-stderr = "usage: health-check.luau [--timeout SECONDS] URL [URL ...]\n"
+stderr = """
+health-check: URL is required
+usage: health-check [OPTIONS] URL...
+try 'health-check --help'
+"""
 
 # Windows takes about 2 s to refuse a connection to a closed port.
 [[case]]
@@ -54,7 +62,7 @@ stdout_matches = '''http://127\.0\.0\.1:{closed_port}/  failed: @fino/http: conn
 stderr = "1 of 2 URLs are not healthy\n"
 
 [[case]]
-name = "timeout below zero"
-args = ["--timeout", "-1", "{http}/"]
+name = "timeout below zero, after the URL"
+args = ["{http}/", "--timeout", "-1"]
 status = 2
 stderr = "--timeout must be more than 0\n"
