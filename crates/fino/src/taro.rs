@@ -98,7 +98,8 @@ pub(crate) fn unknown_library(spec: &str) -> String {
 pub(crate) struct Compiled {
     pub luau: Cow<'static, str>,
     map: Map,
-    /// The files that supplied macros. They are not modules of the program.
+    /// The files that supplied macros or could have. They are not modules of
+    /// the program.
     pub macros: Vec<PathBuf>,
 }
 
@@ -159,8 +160,13 @@ fn compiler() -> mlua::Result<Rc<Compiler>> {
     Ok(compiler)
 }
 
-/// Find the module that an `import-macros` form names.
-fn macro_module(required: &str, from: &str) -> Result<(String, String), String> {
+/// Find the module that an `import-macros` form names. `candidates` gets each
+/// file that could be it, also one that is not there.
+fn macro_module(
+    required: &str,
+    from: &str,
+    candidates: &mut BTreeSet<PathBuf>,
+) -> Result<(String, String), String> {
     if let Some(library) = LibraryId::named(required) {
         return Ok((library.source().to_owned(), required.to_owned()));
     }
@@ -180,11 +186,14 @@ fn macro_module(required: &str, from: &str) -> Result<(String, String), String> 
     if base.extension().is_none_or(|extension| extension != "taro") {
         with_ending.push(".taro");
     }
-    for path in [PathBuf::from(with_ending), base.join("init.taro")] {
+    let paths = [PathBuf::from(with_ending), base.join("init.taro")];
+    candidates.extend(paths.iter().cloned());
+    for path in paths {
         if path.is_file() {
             let error = |error: std::io::Error| format!("{}: {error}", path.display());
             let path = path.canonicalize().map_err(error)?;
             let source = std::fs::read_to_string(&path).map_err(error)?;
+            candidates.insert(path.clone());
             return Ok((source, path.to_string_lossy().into_owned()));
         }
     }
@@ -203,13 +212,8 @@ pub(crate) fn compile(
     let name = path.to_string_lossy();
     let macros = Rc::new(RefCell::new(BTreeSet::new()));
     let read = macros.clone();
-    let read_macros = move |required: &str, from: &str| {
-        let (source, name) = macro_module(required, from)?;
-        if !is_library_path(&name) {
-            read.borrow_mut().insert(PathBuf::from(&name));
-        }
-        Ok((source, name))
-    };
+    let read_macros =
+        move |required: &str, from: &str| macro_module(required, from, &mut read.borrow_mut());
     let plain: Vec<_> = stdlib::PUBLIC_MODULES
         .iter()
         .map(|name| (*name, format!("@fino/{name}")))
@@ -265,13 +269,20 @@ unsafe extern "C-unwind" {
 }
 
 /// Name the Taro line in a message of Luau's compiler about the generated code,
-/// such as one about a limit. The message starts with `chunk:LINE:`.
+/// such as one about a limit. The message starts with `chunk:LINE:`. Of a long
+/// name, Luau shows `...` and the end.
 pub(crate) fn with_taro_line(message: String, chunk: &str, lines: &[i32]) -> String {
     let located = || {
-        let rest = message.strip_prefix(chunk)?.strip_prefix(':')?;
-        let (line, rest) = rest.split_once(':')?;
+        let is_name = |shown: &str| {
+            let end = shown.strip_prefix("...");
+            shown == chunk || end.is_some_and(|end| chunk.ends_with(end))
+        };
+        let (end, _) = message
+            .match_indices(':')
+            .find(|(end, _)| is_name(&message[..*end]))?;
+        let (line, rest) = message[end + 1..].split_once(':')?;
         let line = lines.get(line.parse::<usize>().ok()?.checked_sub(1)?)?;
-        Some(format!("{chunk}:{line}:{rest}"))
+        Some(format!("{}:{line}:{rest}", &message[..end]))
     };
     located().unwrap_or(message)
 }

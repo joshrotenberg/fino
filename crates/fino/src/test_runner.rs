@@ -255,7 +255,13 @@ fn discover(path: &Path, interrupt: &InterruptHandle) -> mlua::Result<Vec<PathBu
             if kind.is_dir() && name != ".git" {
                 pending.push(entry.path());
             } else if kind.is_file() && is_test_file(name.as_encoded_bytes()) {
-                paths.push(entry.path());
+                let path = entry.path();
+                // The Luau that `taro` wrote beside a Taro file is that suite.
+                let written = path.extension() == Some(OsStr::new("luau"))
+                    && path.with_extension("taro").is_file();
+                if !written {
+                    paths.push(path);
+                }
             }
         }
     }

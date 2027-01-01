@@ -362,6 +362,10 @@ fn a_library_that_needs_lune_says_so() {
     let project = Project::new([
         ("api.taro", "(local a (require :@taro/api))\n(print a)\n"),
         ("none.taro", "(local a (require :@taro/none))\n(print a)\n"),
+        (
+            "host.luau",
+            "_G.require = function() error(\"the host's own reason\") end\nrequire(\"@taro/none\")\n",
+        ),
     ]);
     for args in [&["api.taro"][..], &["check", "api.taro"]] {
         let stderr = project.failure(args);
@@ -370,6 +374,12 @@ fn a_library_that_needs_lune_says_so() {
             "{stderr}"
         );
     }
+    let stderr = project.failure(&["host.luau"]);
+    assert!(
+        stderr.contains("unknown Taro library \"@taro/none\"")
+            && stderr.contains("the host's own reason"),
+        "{stderr}"
+    );
     let stderr = project.failure(&["none.taro"]);
     assert!(
         stderr.contains("unknown Taro library \"@taro/none\"; fino has @taro/core,"),
@@ -436,8 +446,16 @@ fn macro_files_can_have_a_dot_in_their_name() {
 fn a_limit_of_luau_names_the_taro_line() {
     let values: String = (0..300).map(|n| format!(" (tostring {n})")).collect();
     let source = format!("{}(print{values})\n", "; comment\n".repeat(50));
-    let project = Project::new([("main.taro", &source)]);
-    for args in [&["main.taro"][..], &["build", "main.taro", "-o", APP]] {
+    // Luau shows only the end of a long name. Windows limits the whole path.
+    let repeat = if cfg!(windows) { 1 } else { 12 };
+    let directory = vec!["a-long-directory-name"; repeat].join("/");
+    let long = format!("{directory}/main.taro");
+    let project = Project::new([("main.taro", &source), (&long, &source)]);
+    for args in [
+        &["main.taro"][..],
+        &[&long],
+        &["build", "main.taro", "-o", APP],
+    ] {
         let stderr = project.failure(args);
         assert!(
             stderr.contains("main.taro:51: Out of registers"),
@@ -505,6 +523,8 @@ fn test_files_use_deftest_or_export_cases() {
             "helper.taro",
             "(import-macros {: deftest} :@taro/test)\n(deftest helps nil)\n{:ok true}\n",
         ),
+        ("written.test.taro", "{:runs (fn [] nil)}\n"),
+        ("written.test.luau", "error(\"an old copy\")\n"),
         ("contest.taro", "(error \"not a test file\")\n"),
         ("a.txt", "text"),
     ]);
@@ -518,7 +538,7 @@ fn test_files_use_deftest_or_export_cases() {
         "PASS tests/files.test.taro::reads\n",
         "PASS both.test.luau::helps\n",
         "FAIL both.test.luau::own\n",
-        "4 passed, 2 failed, 0 suite errors\n",
+        "5 passed, 2 failed, 0 suite errors\n",
     ] {
         assert!(stdout.contains(line), "{line:?} is not in {stdout}");
     }
@@ -582,7 +602,14 @@ fn a_build_does_not_replace_a_macro_file() {
             "(import-macros {: one} :./macros)\n(print (one))\n",
         ),
         ("macros.taro", "(macro one [] 1)\n"),
+        (
+            "other.taro",
+            "(import-macros {: one} :./inner)\n(print (one))\n",
+        ),
+        ("inner/init.taro", "(macro one [] 1)\n"),
     ]);
+    let output = project.run(&["build", "other.taro", "-o", "inner.taro"]);
+    assert!(!output.status.success(), "{output:?}");
     let output = project.run(&["build", "main.taro", "-o", "macros.taro"]);
     assert!(!output.status.success(), "{output:?}");
     let kept = fs::read_to_string(project.0.path().join("macros.taro")).unwrap();

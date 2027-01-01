@@ -814,9 +814,9 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
                 });
             }
             if taro::is_library_path(&spec) {
-                return result.map_err(|_| {
-                    let problem = taro::unknown_library(&spec);
-                    Error::runtime(format!("{}: {problem}", importer.as_ref().display()))
+                return result.map_err(|cause| Error::WithContext {
+                    context: taro::unknown_library(&spec),
+                    cause: cause.into(),
                 });
             }
             return result;
