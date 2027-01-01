@@ -5,23 +5,22 @@
 -- usage or when lsof fails.
 -- Usage: fino kill-port.luau [--signal NAME] PORT
 -- Replaces: `lsof -ti tcp:3000 -s tcp:listen | xargs kill` (shell)
+local cli = require("@fino/cli")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local usage = "usage: kill-port.luau [--signal NAME] PORT"
-local signal: string? = nil
-if argv[1] == "--signal" then
-    signal = argv[2]
-    argv = table.move(argv, 3, #argv, 1, {})
-    if signal == nil or string.match(signal, "^%u+%d*$") == nil then
-        process.exit(ctx, 2, "NAME must be a signal such as TERM or KILL")
-    end
+local function signalName(text: string): string
+    return string.match(text, "^%u+%d*$") or error(`expected a signal such as TERM or KILL, got '{text}'`, 0)
 end
-if #argv ~= 1 then process.exit(ctx, 2, usage) end
-local port = tonumber(argv[1]) or 0
-if port < 1 or port > 65535 or port % 1 ~= 0 then
+local args = cli.parse(ctx, argv, {
+    name = "kill-port",
+    arguments = {port = cli.integer({help = "The port that the process listens on"})},
+    options = {signal = cli.custom(signalName, {placeholder = "NAME", help = "Send this signal to the process"})},
+})
+local signal, port = args.signal, args.port
+if port < 1 or port > 65535 then
     process.exit(ctx, 2, "PORT must be a whole number from 1 to 65535")
 end
 

@@ -41,6 +41,7 @@ Two more rules are proposed:
 | --- | --- | --- | --- | --- |
 | `@fino/array` | Luau | | Map, filter, group and sort | Stays |
 | `@fino/base64` | Rust | `base64` | The crate covers the edge cases | Stays |
+| `@fino/cli` | Luau | | Reads the command line of a script into typed values | Stays |
 | `@fino/csv` | Rust | `csv` | The crate covers the edge cases | Stays |
 | `@fino/env` | Luau and Rust | Rust's standard library | Reads the process environment | Stays |
 | `@fino/fs` | Luau and Rust | `glob`, `notify`, `rustix`, `tempfile` | System calls. Line reading and walking are Luau | Stays |

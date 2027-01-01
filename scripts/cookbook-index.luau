@@ -3,6 +3,7 @@
 -- Rebuild the index in the cookbook README from the script headers.
 -- Usage: fino scripts/cookbook-index.luau [--check] [DIRECTORY]
 -- With --check, change nothing and fail when the README is out of date.
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -23,8 +24,12 @@ local JOBS = {
 }
 local START, END = "<!-- index:start -->\n", "<!-- index:end -->\n"
 
-local check = argv[1] == "--check"
-local directory = argv[if check then 2 else 1] or "crates/fino/examples/cookbook"
+local args = cli.parse(ctx, argv, {
+    name = "cookbook-index",
+    arguments = {directory = cli.string({default = "crates/fino/examples/cookbook", help = "Where the scripts are"})},
+    options = {check = cli.flag({help = "Change nothing, and fail when the README is out of date"})},
+})
+local check, directory = args.check, args.directory
 
 local function header(name: string): {purpose: string, usage: string, replaces: string}
     local purpose: string?, usage: string?, replaces: string? = nil, nil, nil

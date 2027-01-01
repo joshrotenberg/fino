@@ -62,7 +62,7 @@ false	/bin/sh -c "exit 3" exited with code 3
 
 `sh` gives the output of a program without the last line break. `sh!` shows the output in the terminal. Both raise an error when the program fails. A table after the arguments can have `:cwd`, `:env`, `:stdin`, `:timeout` in seconds, and `:max_output`. `sh` takes up to 1 MiB of output unless `:max_output` is set, in bytes, and raises an error for more.
 
-`script.commands` takes `ctx`, because a module can start programs only after it is given the context. Call it once and pass `sh` on, or pass `ctx`. In a [task scope](concurrency.md), `sh` lets other tasks run while it waits, and cancelling the scope stops the program. This is where `@taro/script` differs from Taro's own, whose `sh` needs no context. It also has no `script-args` and no `parse-args`. The arguments are in `argv`.
+`script.commands` takes `ctx`, because a module can start programs only after it is given the context. Call it once and pass `sh` on, or pass `ctx`. In a [task scope](concurrency.md), `sh` lets other tasks run while it waits, and cancelling the scope stops the program. This is where `@taro/script` differs from Taro's own, whose `sh` needs no context. It also has no `script-args` and no `parse-args`. The arguments are in `argv`, and [`cli`](arguments.md#parse-options) reads options from them.
 
 ## Use modules
 

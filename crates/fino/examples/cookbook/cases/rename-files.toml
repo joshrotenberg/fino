@@ -8,7 +8,7 @@ stdout = "a.jpeg -> a.jpg\n1 files to rename (add --write)\n"
 
 [[case]]
 name = "renames with --write"
-args = ["--write", "photos", "^IMG_(%d+)", "trip-%1"]
+args = ["photos", "^IMG_(%d+)", "trip-%1", "--write"]
 files = { "photos/IMG_01.jpg" = "a", "photos/IMG_02.jpg" = "b", "photos/notes.txt" = "c" }
 stdout = "IMG_01.jpg -> trip-01.jpg\nIMG_02.jpg -> trip-02.jpg\nrenamed 2 files\n"
 after = { "photos/trip-01.jpg" = "a", "photos/trip-02.jpg" = "b" }
@@ -25,4 +25,4 @@ stderr_contains = "a2.txt would replace a.txt"
 name = "usage"
 args = ["."]
 status = 2
-stderr = "usage: rename-files.luau [--write] DIRECTORY PATTERN REPLACEMENT\n"
+stderr = "rename-files: PATTERN is required\nusage: rename-files [OPTIONS] DIRECTORY PATTERN REPLACEMENT\ntry 'rename-files --help'\n"
