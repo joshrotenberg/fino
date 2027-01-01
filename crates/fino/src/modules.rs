@@ -107,7 +107,18 @@ fn resolve_recording(
         seen.lock().unwrap().extend(candidates.iter().cloned());
     }
     let mut found = BTreeSet::new();
+    let is_explicit = candidates.len() == 1;
     for path in candidates {
+        // `taro` writes the Luau of `x.taro` to `x.luau`. The Taro file is the
+        // source, so it wins, as it does for `taro`.
+        if !is_explicit
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "luau")
+            && path.with_extension("taro").is_file()
+        {
+            continue;
+        }
         match fs::metadata(&path) {
             Ok(meta) if meta.is_file() => {
                 found.insert(
@@ -283,6 +294,7 @@ impl ModuleSource {
     fn function(&self, lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Result<Function> {
         let path = id.as_ref();
         let chunk_name = format!("@{}", path.display());
+        let taro_lines = self.taro_lines();
         let environment = module_environment(lua, id, files)?;
         let prebuilt = match id {
             ModuleId::Standard(module) => stdlib::prebuilt(lua, *module, self.luau()),
@@ -292,8 +304,9 @@ impl ModuleSource {
         let function = stdlib::load_prebuilt(prebuilt, self.luau(), |code, mode: ChunkMode| {
             let chunk = lua.load(code).set_mode(mode).set_name(&chunk_name);
             load_chunk(lua, chunk, &environment)
-        })?;
-        taro::remap(lua, &function, &self.taro_lines())?;
+        })
+        .map_err(|error| taro::load_error(error, &chunk_name[1..], &taro_lines))?;
+        taro::remap(lua, &function, &taro_lines)?;
         // A Taro function has the line of its form, so look it up there.
         let text = match self.taro {
             Some(_) => &self.original,
@@ -786,9 +799,9 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
     let importer = id.clone();
     let files = files.clone();
     let require = lua.create_function(move |lua, spec: String| {
-        let known =
-            stdlib::Module::named(&spec).is_some_and(|module| !module.hidden_from(&importer));
-        if spec.starts_with('@') && !known && !taro::is_library_path(&spec) {
+        let known = taro::LibraryId::named(&spec).is_some()
+            || stdlib::Module::named(&spec).is_some_and(|module| !module.hidden_from(&importer));
+        if spec.starts_with('@') && !known {
             let result = lua
                 .globals()
                 .get::<Function>("require")
@@ -798,6 +811,12 @@ fn module_environment(lua: &Lua, id: &ModuleId, files: &SourceFiles) -> mlua::Re
                 return result.map_err(|cause| Error::WithContext {
                     context: format!("{} in Fino's registry", stdlib::unknown_module(&spec)),
                     cause: cause.into(),
+                });
+            }
+            if taro::is_library_path(&spec) {
+                return result.map_err(|_| {
+                    let problem = taro::unknown_library(&spec);
+                    Error::runtime(format!("{}: {problem}", importer.as_ref().display()))
                 });
             }
             return result;

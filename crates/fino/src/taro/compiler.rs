@@ -44,7 +44,9 @@ impl Compiler {
         let compile = taro.raw_get("compileWithMap")?;
         // Macros have Luau's own globals and nothing else. One file's macros
         // cannot replace a builtin that the compiler or the next file uses.
-        lua.globals().raw_set("require", Value::Nil)?;
+        for name in ["require", "getfenv", "setfenv"] {
+            lua.globals().raw_set(name, Value::Nil)?;
+        }
         lua.sandbox(true)?;
         Ok(Self { lua, compile })
     }
@@ -205,9 +207,10 @@ fn split_lines(source: &str, luau: &str, map: &Table) -> mlua::Result<Generated>
                 marks.push(std::mem::take(&mut current));
                 text.push('\n');
                 start = text.len();
-                // Deeper than the statement, as Luau's linter asks.
+                // Deeper than the statement, as Luau's linter asks. A `;` can
+                // move the statement by a column.
                 text.push_str(indent);
-                text.push('\t');
+                text.push_str("\t\t");
             }
             let offset = sources
                 .get(source_line - 1)

@@ -104,32 +104,36 @@ pub(crate) fn describe(
 
 /// The line where the first form on a line of a Taro file ends.
 fn form_end(text: &str, line: usize) -> Option<usize> {
+    let skipped: usize = text
+        .split_inclusive('\n')
+        .take(line - 1)
+        .map(str::len)
+        .sum();
+    let mut current = line;
     let mut depth = 0usize;
-    for (number, line) in text.lines().enumerate().skip(line - 1) {
-        let mut characters = line.chars();
-        while let Some(character) = characters.next() {
-            match character {
-                ';' => break,
-                '\\' => _ = characters.next(),
-                '"' => {
-                    // A string cannot span lines.
-                    while let Some(character) = characters.next() {
-                        match character {
-                            '"' => break,
-                            '\\' => _ = characters.next(),
-                            _ => {}
-                        }
-                    }
+    let mut in_string = false;
+    let mut in_comment = false;
+    let mut escaped = false;
+    for character in text[skipped..].chars() {
+        if character == '\n' {
+            current += 1;
+            in_comment = false;
+        }
+        match character {
+            _ if in_comment => {}
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ if in_string => {}
+            ';' => in_comment = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(current);
                 }
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some(number + 1);
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         }
     }
     None

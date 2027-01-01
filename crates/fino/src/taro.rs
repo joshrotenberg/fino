@@ -7,11 +7,12 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::BTreeSet,
+    io::{self, Write},
     path::{Path, PathBuf},
     rc::Rc,
 };
 
-use mlua::{Function, Lua, Table, VmState, chunk::ChunkMode};
+use mlua::{Error, Function, Lua, LuaString, MultiValue, Table, VmState, chunk::ChunkMode};
 
 use crate::{modules, stdlib};
 
@@ -135,6 +136,23 @@ fn compiler() -> mlua::Result<Rc<Compiler>> {
         crate::InterruptHandle::check_active()?;
         Ok(VmState::Continue)
     });
+    // The output of a command can be data, and a macro is not part of it.
+    let tostring: Function = lua.globals().raw_get("tostring")?;
+    let print = lua.create_function(move |_, values: MultiValue| {
+        let mut line = Vec::new();
+        for (index, value) in values.into_iter().enumerate() {
+            if index > 0 {
+                line.push(b'\t');
+            }
+            let text: LuaString = tostring.call(value)?;
+            line.extend_from_slice(&text.as_bytes());
+        }
+        line.push(b'\n');
+        // Like the output of a script, this does not stop for a closed pipe.
+        let _ = io::stderr().lock().write_all(&line);
+        Ok(())
+    })?;
+    lua.globals().raw_set("print", print)?;
     let (mode, modules) = COMPILER_MODULES;
     let compiler = Rc::new(Compiler::new(lua, mode, modules)?);
     COMPILER.set(Some(compiler.clone()));
@@ -158,7 +176,11 @@ fn macro_module(required: &str, from: &str) -> Result<(String, String), String> 
         .parent()
         .unwrap_or(Path::new("."))
         .join(required);
-    for path in [base.with_extension("taro"), base.join("init.taro")] {
+    let mut with_ending = base.clone().into_os_string();
+    if base.extension().is_none_or(|extension| extension != "taro") {
+        with_ending.push(".taro");
+    }
+    for path in [PathBuf::from(with_ending), base.join("init.taro")] {
         if path.is_file() {
             let error = |error: std::io::Error| format!("{}: {error}", path.display());
             let path = path.canonicalize().map_err(error)?;
@@ -166,7 +188,7 @@ fn macro_module(required: &str, from: &str) -> Result<(String, String), String> 
             return Ok((source, path.to_string_lossy().into_owned()));
         }
     }
-    Err(format!("cannot find {}.taro", base.display()))
+    Err(format!("cannot find the macros of {required}"))
 }
 
 /// Compile a library, or the text of a file at `path`.
@@ -237,8 +259,35 @@ pub(crate) fn defined_tests(lua: &Lua) -> mlua::Result<Vec<(String, Function)>> 
         .collect()
 }
 
-unsafe extern "C" {
+unsafe extern "C-unwind" {
+    /// Raises a Luau error when it cannot allocate.
     fn fino_remap_lines(state: *mut mlua::ffi::lua_State, lines: *const i32, count: i32);
+}
+
+/// Name the Taro line in a message of Luau's compiler about the generated code,
+/// such as one about a limit. The message starts with `chunk:LINE:`.
+pub(crate) fn with_taro_line(message: String, chunk: &str, lines: &[i32]) -> String {
+    let located = || {
+        let rest = message.strip_prefix(chunk)?.strip_prefix(':')?;
+        let (line, rest) = rest.split_once(':')?;
+        let line = lines.get(line.parse::<usize>().ok()?.checked_sub(1)?)?;
+        Some(format!("{chunk}:{line}:{rest}"))
+    };
+    located().unwrap_or(message)
+}
+
+/// [`with_taro_line`] for an error from loading a chunk.
+pub(crate) fn load_error(error: Error, chunk: &str, lines: &[i32]) -> Error {
+    match error {
+        Error::SyntaxError {
+            message,
+            incomplete_input,
+        } => Error::SyntaxError {
+            message: with_taro_line(message, chunk, lines),
+            incomplete_input,
+        },
+        error => error,
+    }
 }
 
 /// Make a chunk that was just loaded report the lines of its Taro file. Call

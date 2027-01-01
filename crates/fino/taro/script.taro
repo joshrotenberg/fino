@@ -7,9 +7,10 @@
 (local process (require :@fino/process))
 
 ; What sh and sh! take after the program's arguments: the directory to run in, environment
-; variables to set, or false to remove one, text for the program's standard input, and the
-; seconds it may take.
-(export-type Options {:cwd string? :env (| {[string] (| string false)} nil) :stdin string? :timeout number?})
+; variables to set, or false to remove one, text for the program's standard input, the seconds it
+; may take, and the most bytes of output that sh takes.
+(export-type Options
+  {:cwd string? :env (| {[string] (| string false)} nil) :stdin string? :timeout number? :max_output number?})
 
 (export-type Commands {:sh (-> [...any] string) "sh!" (-> [...any] nil)})
 
@@ -36,10 +37,9 @@
   (local stream: process.StreamMode (if forward "inherit" "capture"))
   (local settings: process.RunOptions
     {:cwd options.cwd :env options.env :input options.stdin :timeout options.timeout
-     :stdout stream :stderr stream})
-  (local (started result) (pcall process.run ctx argv settings))
-  (when (not started)
-    (error (.. name ": " (tostring result)) 3))
+     :max_output options.max_output :stdout stream :stderr stream})
+  ; An error of its own passes through, so that Ctrl-C and a deadline still end the script.
+  (local result (process.run ctx argv settings))
   (when (not result.success)
     (local detail (or (string.match (or result.stderr "") "^%s*(.-)%s*$") ""))
     (error (.. (shown argv)
@@ -53,7 +53,7 @@
   "Gives sh and sh! for the script with this context.
 sh runs a program with its arguments and gives its output, without a final line break. sh! runs
 it with its output going to the terminal. Both raise an error that holds the exit code if the
-program fails. A table after the arguments sets :cwd, :env, :stdin and :timeout."
+program fails. A table after the arguments sets :cwd, :env, :stdin, :timeout and :max_output."
   {:sh (fn [...: any] -> string (run ctx "sh" false ...))
    :sh! (fn [...: any] (run ctx "sh!" true ...) nil)})
 

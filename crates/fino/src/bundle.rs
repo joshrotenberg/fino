@@ -14,6 +14,7 @@ use crate::{
     Entry, LoadedFile, PreparedEntry, introspection,
     modules::{self, ModuleId, SourceFiles, imports::bundle_imports},
     stdlib::{self, NativeModule},
+    taro,
 };
 
 /// Versioned header followed by a little-endian manifest length, the JSON
@@ -226,7 +227,9 @@ impl Collector {
             // Validate source with the runtime compiler before scanning imports.
             bytecode = self.compiler.compile(luau).map_err(|error| match error {
                 Error::SyntaxError { message, .. } => {
-                    format!("{}:{message}", path.display())
+                    let path = path.display().to_string();
+                    let message = format!("{path}:{message}");
+                    taro::with_taro_line(message, &path, &source.taro_lines())
                 }
                 _ => format!("{}: {error}", path.display()),
             })?;
@@ -475,8 +478,9 @@ fn load_module_chunk(
 ) -> mlua::Result<Function> {
     let _interpreted = shipped.and_then(|source| stdlib::interpreting(lua, source));
     let chunk = lua.load(content).set_mode(mode).set_name(name);
-    let function = modules::load_chunk(lua, chunk, environment)?;
-    crate::taro::remap(lua, &function, taro_lines)?;
+    let function = modules::load_chunk(lua, chunk, environment)
+        .map_err(|error| taro::load_error(error, &name[1..], taro_lines))?;
+    taro::remap(lua, &function, taro_lines)?;
     Ok(function)
 }
 
@@ -549,8 +553,7 @@ fn load_parsed(
             // it loads without native code.
             let interpreted = shipped.or_else(|| {
                 let in_bytecode = mode == ChunkMode::Binary && module.shipped;
-                crate::taro::library_luau(&module.name)
-                    .filter(|text| in_bytecode || source == Some(*text))
+                taro::library_luau(&module.name).filter(|text| in_bytecode || source == Some(*text))
             });
             let new_environment = || {
                 let environment = modules::environment_with_require(lua, require.clone())?;

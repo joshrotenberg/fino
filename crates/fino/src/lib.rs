@@ -210,34 +210,36 @@ pub fn load_module(lua: &Lua, path: &Path) -> mlua::Result<Table> {
     module_exports(path, export)
 }
 
-/// Evaluate a test file and return its cases. A Luau file exports them as a
-/// table of named functions, which come back in the order of their names. A
-/// Taro file does too, or defines them with `deftest`, whose cases keep the
-/// order of the file.
+/// Evaluate a test file and return its cases. The ones that `deftest` of
+/// `@taro/test` defined come first, in order. A file that exports a table has
+/// its named functions as cases, in the order of their names. Without any
+/// `deftest` it has to export one.
 #[doc(hidden)]
 pub fn load_tests(lua: &Lua, path: &Path) -> mlua::Result<Vec<(String, Function)>> {
     let suite = modules::eval_file(lua, path)?;
-    let defined = taro::defined_tests(lua)?;
-    if !defined.is_empty() {
-        return Ok(defined);
+    let mut tests = taro::defined_tests(lua)?;
+    if !tests.is_empty() && !suite.is_table() {
+        return Ok(tests);
     }
+    let invalid = |message: &str| mlua::Error::external(message);
     let mut cases = std::collections::BTreeMap::new();
     for entry in module_exports(path, suite)?.pairs::<Value, Value>() {
         InterruptHandle::check_active()?;
         let (Value::String(name), Value::Function(case)) = entry? else {
-            return Err(mlua::Error::runtime(
+            return Err(invalid(
                 "test suites must export a table of named functions",
             ));
         };
         let name = name
             .to_str()
-            .map_err(|_| mlua::Error::runtime("test names must be UTF-8"))?;
+            .map_err(|_| invalid("test names must be UTF-8"))?;
         if name.trim().is_empty() {
-            return Err(mlua::Error::runtime("test names must be nonempty"));
+            return Err(invalid("test names must be nonempty"));
         }
         cases.insert(name.to_string(), case);
     }
-    Ok(cases.into_iter().collect())
+    tests.extend(cases);
+    Ok(tests)
 }
 
 fn module_exports(path: &Path, export: Value) -> mlua::Result<Table> {

@@ -29,7 +29,7 @@ notes has 2 entries
 ```
 
 - The file reads the [context and the arguments](scripts.md) from `...`, like a Luau script.
-- `fs` needs no `require`. A name such as `fs`, `json` or `process` that the file does not bind is the `@fino` module of that name. This holds for every module in the [reference](../reference/README.md) whose name has no hyphen. A name that the file binds hides the module.
+- `fs` needs no `require`. A name such as `fs`, `json` or `process` that the file does not bind is the `@fino` module of that name. This holds for every module in the [reference](../reference/README.md) whose name has no hyphen. A name that the file binds hides the module. A name that only a type uses, as in `process.Context`, needs `(local process (require :@fino/process))`.
 - The functions are those of the reference, with `ctx` as their first argument.
 - The value of the last form is ignored, unless it is a table with a `main` function. Then fino calls `main` with the context and the arguments.
 
@@ -60,7 +60,7 @@ captured: one two
 false	/bin/sh -c "exit 3" exited with code 3
 ```
 
-`sh` gives the output of a program without the last line break. `sh!` shows the output in the terminal. Both raise an error when the program fails. A table after the arguments can have `:cwd`, `:env`, `:stdin` and `:timeout`, in seconds.
+`sh` gives the output of a program without the last line break. `sh!` shows the output in the terminal. Both raise an error when the program fails. A table after the arguments can have `:cwd`, `:env`, `:stdin`, `:timeout` in seconds, and `:max_output`. `sh` takes up to 1 MiB of output unless `:max_output` is set, in bytes, and raises an error for more.
 
 `script.commands` takes `ctx`, because a module can start programs only after it is given the context. Call it once and pass `sh` on, or pass `ctx`. In a [task scope](concurrency.md), `sh` lets other tasks run while it waits, and cancelling the scope stops the program. This is where `@taro/script` differs from Taro's own, whose `sh` needs no context. It also has no `script-args` and no `parse-args`. The arguments are in `argv`.
 
@@ -99,7 +99,7 @@ fino total.luau
 9
 ```
 
-When `area.taro` and `area.luau` are both there, `./area` is an error. Write `./area.taro`.
+When `area.taro` and `area.luau` are both there, `./area` is the Taro file, because the `taro` command writes its output to `area.luau`. Write `./area.luau` for the other.
 
 | Library | On fino |
 | --- | --- |
@@ -137,7 +137,7 @@ price.taro:4:17: TypeError: Expected this to be 'number', but got 'string'
 
 ## Test
 
-`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. If there is a `deftest`, the table is not read.
+`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. It can do both.
 
 <!-- sample: file=area_test.taro -->
 
@@ -164,4 +164,4 @@ PASS area_test.taro::multiplies
 
 - The prompt, `fino -e` and `fino repl` take Luau. `fino -i FILE` runs a Taro file and then opens the Luau prompt.
 - `fino` does not format Taro and has no `taro` commands such as `new` and `add`.
-- Macros run while a file compiles, apart from the script. They cannot read files, use the context or change Luau's libraries.
+- Macros run while a file compiles, apart from the script. They cannot read files, use the context or change Luau's libraries. Their `print` writes to standard error.

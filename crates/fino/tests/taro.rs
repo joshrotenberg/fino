@@ -57,6 +57,9 @@ impl Project {
     }
 }
 
+/// Output of `fino build` that the system can start.
+const APP: &str = if cfg!(windows) { "app.exe" } else { "app" };
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec())
         .unwrap()
@@ -231,7 +234,7 @@ fn compile_errors_show_the_place() {
     for args in [
         &["main.taro"][..],
         &["user.luau"],
-        &["build", "main.taro", "-o", "app"],
+        &["build", "main.taro", "-o", APP],
     ] {
         let stderr = project.failure(args);
         assert!(stderr.contains(&place), "{args:?}: {stderr}");
@@ -298,8 +301,8 @@ fn the_value_of_a_script_is_not_taken_for_exports() {
     for file in ["value.taro", "number.taro", "values.taro", "shebang.taro"] {
         assert_eq!(project.output(&[file]), "ran\n", "{file}");
     }
-    project.output(&["build", "values.taro", "-o", "app"]);
-    let built = project.command(project.0.path().join("app"), &[]);
+    project.output(&["build", "values.taro", "-o", APP]);
+    let built = project.command(project.0.path().join(APP), &[]);
     assert_eq!(text(&built.stdout), "ran\n", "{built:?}");
     assert_eq!(project.output(&["main.taro", "x"]), "main\ttable\tx\n");
     assert_eq!(
@@ -339,7 +342,7 @@ fn script_commands_work_through_the_context() {
         lines[4].starts_with("false\t/bin/sh -c \"echo why >&2; exit 3\" exited with code 3: why"),
         "{stdout}"
     );
-    assert!(lines[5].starts_with("false\tsh: "), "{stdout}");
+    assert!(lines[5].contains("timeout: exceeded 0.05 s"), "{stdout}");
     assert!(lines[6].contains("no-such-program-here"), "{stdout}");
     assert!(lines[7].ends_with("got a table"), "{stdout}");
     assert!(
@@ -379,18 +382,101 @@ fn macros_cannot_reach_the_script_or_change_the_compiler() {
     let project = Project::new([
         (
             "reach.taro",
-            "(macro found [] (.. (type (. _G :require)) \" \" (type (. _G :ctx))))\n(print (found))\n",
+            "(macro found []\n  (table.concat (icollect [_ name (ipairs [:require :ctx :getfenv :setfenv])]\n    \
+             (type (. _G name))) \" \"))\n(print (found))\n",
         ),
         (
             "change.taro",
             "(macro change [] (tset string :rep nil) 1)\n(print (change))\n",
         ),
     ]);
-    assert_eq!(project.output(&["reach.taro"]), "nil nil\n");
+    assert_eq!(project.output(&["reach.taro"]), "nil nil nil nil\n");
     let stderr = project.failure(&["change.taro"]);
     assert!(
         stderr.contains("attempt to modify a readonly table"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn the_output_of_a_macro_stays_out_of_a_report() {
+    let project = Project::new([(
+        "main.taro",
+        "(macro noisy [] (do (print \"from macro\" 1) 2))\n(print (noisy))\n",
+    )]);
+    let output = project.run(&["check", "--json", "main.taro"]);
+    assert_eq!(
+        text(&output.stdout),
+        "{\"ok\":true,\"diagnostics\":[]}\n",
+        "{output:?}"
+    );
+    assert_eq!(text(&output.stderr), "from macro\t1\n");
+    assert_eq!(project.output(&["main.taro"]), "2\n");
+}
+
+#[test]
+fn macro_files_can_have_a_dot_in_their_name() {
+    let project = Project::new([
+        (
+            "main.taro",
+            "(import-macros {: one} :./macros.v1)\n(print (one))\n",
+        ),
+        (
+            "full.taro",
+            "(import-macros {: one} :./macros.taro)\n(print (one))\n",
+        ),
+        ("macros.taro", "(macro one [] \"plain\")\n"),
+        ("macros.v1.taro", "(macro one [] \"v1\")\n"),
+    ]);
+    assert_eq!(project.output(&["main.taro"]), "v1\n");
+    assert_eq!(project.output(&["full.taro"]), "plain\n");
+}
+
+#[test]
+fn a_limit_of_luau_names_the_taro_line() {
+    let values: String = (0..300).map(|n| format!(" (tostring {n})")).collect();
+    let source = format!("{}(print{values})\n", "; comment\n".repeat(50));
+    let project = Project::new([("main.taro", &source)]);
+    for args in [&["main.taro"][..], &["build", "main.taro", "-o", APP]] {
+        let stderr = project.failure(args);
+        assert!(
+            stderr.contains("main.taro:51: Out of registers"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn an_interrupt_ends_a_script_that_waits_in_sh() {
+    use std::{os::unix::process::ExitStatusExt, process::Stdio, time::Duration};
+
+    let project = Project::new([(
+        "main.taro",
+        "(local ctx ...)\n(local script (require :@taro/script))\n\
+         (local {: sh!} (script.commands ctx))\n(sh! \"/bin/sh\" \"-c\" \"echo ready; sleep 20\")\n",
+    )]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(project.0.path())
+        .arg("main.taro")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut stdout, &mut ready).unwrap();
+    assert_eq!(ready, "ready\n");
+    std::thread::sleep(Duration::from_millis(50));
+    let id = child.id().to_string();
+    let sent = Command::new("kill").args(["-INT", &id]).status().unwrap();
+    assert!(sent.success());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(130),
+        "{:?} {output:?}",
+        output.status.signal()
     );
 }
 
@@ -411,6 +497,14 @@ fn test_files_use_deftest_or_export_cases() {
             "dash-test.taro",
             "(import-macros {: deftest} :@taro/test)\n(deftest passes nil)\n",
         ),
+        (
+            "both.test.luau",
+            "require(\"./helper\")\nreturn {own = function() error(\"own fails\") end}\n",
+        ),
+        (
+            "helper.taro",
+            "(import-macros {: deftest} :@taro/test)\n(deftest helps nil)\n{:ok true}\n",
+        ),
         ("contest.taro", "(error \"not a test file\")\n"),
         ("a.txt", "text"),
     ]);
@@ -422,7 +516,9 @@ fn test_files_use_deftest_or_export_cases() {
         "PASS sum_test.taro::adds\n",
         "FAIL sum_test.taro::fails\n",
         "PASS tests/files.test.taro::reads\n",
-        "3 passed, 1 failed, 0 suite errors\n",
+        "PASS both.test.luau::helps\n",
+        "FAIL both.test.luau::own\n",
+        "4 passed, 2 failed, 0 suite errors\n",
     ] {
         assert!(stdout.contains(line), "{line:?} is not in {stdout}");
     }
@@ -494,16 +590,20 @@ fn a_build_does_not_replace_a_macro_file() {
 }
 
 #[test]
-fn a_taro_file_beside_its_luau_needs_an_explicit_path() {
+fn a_taro_file_comes_before_the_luau_that_taro_wrote_beside_it() {
     let project = Project::new([
         ("plain.taro", "(print (. (require :./m) :from))\n"),
-        ("explicit.taro", "(print (. (require :./m.taro) :from))\n"),
+        ("explicit.taro", "(print (. (require :./m.luau) :from))\n"),
+        ("user.luau", "print(require(\"./m\").from)\n"),
         ("m.taro", "{:from \"taro\"}\n"),
         ("m.luau", "return {from = \"luau\"}\n"),
     ]);
-    let stderr = project.failure(&["plain.taro"]);
-    assert!(stderr.contains("ambiguous module \"./m\""), "{stderr}");
-    assert_eq!(project.output(&["explicit.taro"]), "taro\n");
+    assert_eq!(project.output(&["plain.taro"]), "taro\n");
+    assert_eq!(project.output(&["user.luau"]), "taro\n");
+    assert_eq!(project.output(&["explicit.taro"]), "luau\n");
+    project.output(&["build", "user.luau", "-o", APP]);
+    let built = project.command(project.0.path().join(APP), &[]);
+    assert_eq!(text(&built.stdout), "taro\n", "{built:?}");
 }
 
 #[test]

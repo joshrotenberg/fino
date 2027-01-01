@@ -6,7 +6,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ### Added
 
-- `fino` runs, checks, tests, builds and debugs `.taro` files, written in [Taro](https://github.com/fino-run/taro) 0.3.0, a small Lisp that compiles to typed Luau. Taro and Luau modules can require each other, and messages name the lines of the Taro file. In a Taro file, a plain name such as `fs` is the `@fino` module of that name. [Write a script in Taro](docs/guide/taro.md)
+- `fino` runs, checks, tests, builds and debugs `.taro` files, written in [Taro](https://github.com/fino-run/taro) 0.3.0, a small Lisp that compiles to typed Luau. Taro and Luau modules can require each other, and messages name the lines of the Taro file. In a Taro file, a plain name such as `fs` is the `@fino` module of that name. Where `x.taro` and `x.luau` are in one directory, `require("./x")` now loads the Taro file, also from Luau. [Write a script in Taro](docs/guide/taro.md)
 
 ## 0.1.0 - 2027-01-01
 
