@@ -1,6 +1,6 @@
 # Install Fino
 
-Fino is one executable. Take it from a release archive, or build it from a checkout of the repository.
+Fino is one executable. Take it from a release, or build it with Cargo.
 
 ## Install a release
 
@@ -39,6 +39,18 @@ xattr -d com.apple.quarantine ~/.local/bin/fino
 ```
 
 The archive also holds the licenses, the third-party notices and a small example. [Run Fino from the archive](../../release/QUICKSTART.md)
+
+## Install with Cargo
+
+Cargo builds Fino from [crates.io](https://crates.io/crates/fino). You need Rust 1.100.1 or newer and a native C and C++ toolchain with C++17 support:
+
+<!-- sample: skip="it compiles for several minutes, and CI builds the same package" -->
+
+```sh
+LUAU_CXXFLAGS=-DNDEBUG cargo install --locked fino
+```
+
+`LUAU_CXXFLAGS=-DNDEBUG` leaves out the internal assertions of Luau, which make scripts slower.
 
 ## Build from a checkout
 

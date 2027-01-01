@@ -1,8 +1,9 @@
 name: Release build
 
-# Builds, tests and packs the release archives. release.yml, which cargo-dist
-# generates, calls it for a version tag. Started by hand, it is a rehearsal:
-# it also makes the installer, and it publishes nothing.
+# Builds, tests and packs the release archives, and publishes nothing itself.
+# It runs on the release pull request once that is marked ready, because its
+# merge publishes the crates. release.yml, which cargo-dist generates, calls it
+# again for the version tag. Started by hand, it is a rehearsal.
 on:
   workflow_call:
     inputs:
@@ -10,6 +11,8 @@ on:
         description: The dist manifest that release.yml passes to every job it calls.
         type: string
         required: true
+  pull_request:
+    types: [ready_for_review, synchronize]
   workflow_dispatch:
     inputs:
       notices:
@@ -26,6 +29,9 @@ permissions:
 jobs:
   # Runs first, because missing or outdated notices make the long lanes useless.
   notices:
+    if: >-
+      inputs.plan || github.event_name != 'pull_request' ||
+      (startsWith(github.head_ref, 'release-plz-') && !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -59,6 +65,19 @@ jobs:
             sed "0,/^The Fino [^ ]* executable/s//The Fino $version executable/" \
               "release/notices/$target.txt" | cmp - "$RUNNER_TEMP/notices/$target.txt"
           done
+
+  # What release-plz publishes to crates.io, built from the packed crates.
+  crates:
+    needs: notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 package --locked -p fino-convert -p fino
 
   candidate:
     needs: notices
@@ -246,7 +265,7 @@ jobs:
 
   # The installer and the checksums as release.yml makes them, tried on both systems.
   installer:
-    needs: candidate
+    needs: [crates, candidate]
     if: inputs.notices != 'draft'
     strategy:
       fail-fast: false
@@ -287,6 +306,7 @@ jobs:
           export HOME="$RUNNER_TEMP/home"
           mkdir "$HOME"
           FINO_DOWNLOAD_URL=http://127.0.0.1:8000 sh target/distrib/fino-installer.sh 2>&1 | tee install.log
-          if grep "no checksums to verify" install.log; then exit 1; fi
+          # The installer goes on without a checksum when it has no tool for it.
+          if grep -E "no checksums|skipping" install.log; then exit 1; fi
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fino/Cargo.toml)
           test "$("$HOME/.local/bin/fino" --version)" = "fino $version"

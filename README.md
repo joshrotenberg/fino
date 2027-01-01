@@ -15,7 +15,7 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 ## Install
 
-Archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer are on the [releases page](https://github.com/joshrotenberg/fino/releases). [Install from an archive](docs/guide/install.md#install-from-an-archive)
+Archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer are on the [releases page](https://github.com/joshrotenberg/fino/releases). [Install a release](docs/guide/install.md#install-a-release)
 
 If it has none for your system, or you want the newest changes, build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
 

@@ -2,21 +2,28 @@
 
 Two tools make a release. [release-plz](https://release-plz.dev) decides the version and makes the tag. [cargo-dist](https://axodotdev.github.io/cargo-dist/) makes the GitHub release.
 
-1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change.
-2. Merging that pull request is the release. release-plz creates the tag `v<version>` and a draft GitHub release with the text from [release-plz.toml](../release-plz.toml). Nothing else creates a tag.
-3. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It builds, tests and packs both archives through [release-build.yml](../.github/workflows/release-build.yml), makes the install script and `sha256.sum`, uploads them to the draft and publishes it. This takes about 30 minutes.
+1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change.
+2. Mark that pull request ready. This starts [release-build.yml](../.github/workflows/release-build.yml) on it, which builds, tests and packs the two crates and both archives in about 30 minutes. Merge only when it passes: a version on crates.io cannot be replaced.
+3. Merging the pull request is the release. release-plz publishes `fino-convert` and `fino` to crates.io, creates the tag `v<version>` and makes a draft GitHub release with the text from [release-plz.toml](../release-plz.toml).
+4. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It runs `release-build.yml` again on the tagged commit, makes the install script and `sha256.sum`, uploads them with the archives to the draft and publishes it.
 
-When a job of step 3 fails, the draft stays unpublished. Run the failed jobs again. If the upload itself stopped part-way, delete the files of the draft first. If the draft is missing, create it with `gh release create v<version> --draft --verify-tag`.
+| Problem | What to do |
+| --- | --- |
+| The `release` job of step 3 failed | Run it again. It skips a crate that is already published. Do not wait for the next push to `main`: release-plz releases only from the run of the merge commit. |
+| A job of step 4 failed | The GitHub release stays a draft. Run the failed jobs again. If the upload stopped part-way, delete the files of the draft first. |
+| The draft is missing | Create it with `gh release create v<version> --draft --verify-tag`. |
+| The commit itself is at fault | Fix it on `main` and release the next version. |
 
 Do not edit `release.yml`. Change `dist-workspace.toml` and run `dist generate` with the version of cargo-dist that the file names. Every pull request runs `dist plan`, which fails when the two differ.
 
-Neither crate is published to crates.io. Versions come from the tags.
+The crate `fino` contains files from outside `crates/fino`: the Luau analyzer, the module reference and the license texts. The links in `crates/fino/package` and beside its `Cargo.toml` put them there, so pack it on macOS or Linux.
 
 ## Secrets
 
 | Name | Use |
 | --- | --- |
 | `COMMITTER_TOKEN` | A personal access token for this repository with read and write access to contents and pull requests. release-plz uses it for the pull request, the tag and the draft, because GitHub starts no workflow for what `GITHUB_TOKEN` creates. |
+| `CARGO_REGISTRY_TOKEN` | A crates.io token that can publish new crates and new versions. |
 
 ## Rehearsal
 
@@ -31,11 +38,12 @@ run the package tests without the default features and the selected release-feat
 also verifies the pinned Lune and Lute archives and runs the compatibility
 comparison. [Compatibility pins](../docs/runtime-compatibility.md#release-pins)
 After both lanes, it makes the install script and installs from the new archives on both systems.
+A separate job packs the two crates and builds them from the packed copies.
 
 `release/notices` must hold the exact text that the workflow generates for the
 current lock file, apart from Fino's own version number. A release stops when it does not. To
 rehearse before new notices are approved, add `-f notices=draft`. This packages
-the generated text, and the archives then have `-draft` in their names.
+the generated text, and the archives then have `-draft` in their names. Such a run makes no install script.
 
 Each lane retains its revision, runtime report, link map, native dependencies,
 and installed runner and standalone measurements. It fails when a linked package

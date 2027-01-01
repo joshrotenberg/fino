@@ -11,13 +11,13 @@ const USAGE: &str = "Usage: fino doc [--json] [MODULE | MODULE.NAME]
        fino doc --json       Print the functions as JSON, one on each line";
 const WIDTH: usize = 80;
 
-const INDEX: &str = include_str!("../../../docs/reference/README.md");
+const INDEX: &str = include_str!(concat!(env!("FINO_REFERENCE"), "/README.md"));
 /// One JSON object on each line for every function, value and type.
-const RECORDS: &str = include_str!("../../../docs/reference/reference.jsonl");
+const RECORDS: &str = include_str!(concat!(env!("FINO_REFERENCE"), "/reference.jsonl"));
 
 macro_rules! pages {
     ($($name:literal),* $(,)?) => {
-        &[$(($name, include_str!(concat!("../../../docs/reference/", $name, ".md")))),*]
+        &[$(($name, include_str!(concat!(env!("FINO_REFERENCE"), "/", $name, ".md")))),*]
     };
 }
 

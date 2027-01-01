@@ -1,7 +1,7 @@
 name: Release-plz
 
-# Keeps the release pull request up to date. When it merges, creates the `v*`
-# tag and a draft release, and the tag starts release.yml.
+# Keeps the release pull request up to date. When it merges, publishes both
+# crates, creates the `v*` tag and a draft release. The tag starts release.yml.
 on:
   push:
     branches: [main]
@@ -10,15 +10,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-plz
-  cancel-in-progress: false
-
 jobs:
-  release-plz:
-    if: github.repository == 'joshrotenberg/fino'
+  # No concurrency group: GitHub drops a waiting run when a newer one arrives,
+  # and the run of the merged release pull request must not be dropped.
+  release:
+    # release-plz also accepts a release pull request that is still open.
+    if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       # GitHub starts no workflow for a tag or a pull request made with
       # GITHUB_TOKEN, so every write uses COMMITTER_TOKEN.
@@ -28,5 +27,27 @@ jobs:
           token: ${{ secrets.COMMITTER_TOKEN }}
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.COMMITTER_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  release-pr:
+    if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: release-plz-pr
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.COMMITTER_TOKEN }}
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.COMMITTER_TOKEN }}

@@ -1,12 +1,12 @@
 # https://release-plz.dev/docs/config
 
 [workspace]
-# Neither crate is on crates.io, so the last version comes from the `v*` tags.
-git_only = true
-# Tag only when the release pull request merges, not on every push to main.
+# Publish and tag only when the release pull request merges, not on every push to main.
 release_always = false
 semver_check = false
 pr_labels = ["release"]
+# Marking it ready starts release-build.yml on it.
+pr_draft = true
 # Adds the version heading. Entries are written by hand under `Unreleased`.
 changelog_config = "cliff.toml"
 
@@ -36,6 +36,10 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/joshrotenberg/fino/rele
 `sha256.sum` has the checksums. The macOS binary is not notarized by Apple. [Install guide](https://joshrotenberg.com/fino/guide/install.html)
 """
 
+# A dependency of `fino`. Its changes are in the changelog of `fino`, and a tag of
+# its own would start release.yml.
 [[package]]
 name = "fino-convert"
-release = false
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
