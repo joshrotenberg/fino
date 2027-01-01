@@ -2,24 +2,32 @@
 
 Fino is one executable. Take it from a release archive, or build it from a checkout of the repository.
 
-## Install from an archive
+## Install a release
 
-The [releases page](https://github.com/joshrotenberg/fino/releases) has an archive for each of these systems, with the `mcp` and `sqlite` features. If it has none for your system, [build from a checkout](#build-from-a-checkout).
+The [releases page](https://github.com/joshrotenberg/fino/releases) has a binary for each of these systems, with the `mcp` and `sqlite` features. If it has none for your system, [build from a checkout](#build-from-a-checkout).
 
 | System | Archive |
 | --- | --- |
-| macOS 15 or newer, Apple silicon | `fino-0.1.0-macos-arm64.tar.gz` |
-| Linux, x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12 | `fino-0.1.0-linux-x86_64.tar.gz` |
+| macOS 15 or newer, Apple silicon | `fino-aarch64-apple-darwin.tar.gz` |
+| Linux, x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04 or Debian 12 | `fino-x86_64-unknown-linux-gnu.tar.gz` |
 
-Download the archive and `SHA256SUMS` to one directory. Check the archive, extract it and copy `fino` to a directory on your `PATH`. This uses `~/.local/bin`:
+The install script picks the archive, compares its checksum and copies `fino` to `~/.local/bin`. It adds that directory to the `PATH` of your shell. Set `FINO_NO_MODIFY_PATH=1` to leave the shell alone, or `FINO_INSTALL_DIR` to another directory:
+
+<!-- sample: skip="it downloads a release" -->
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/joshrotenberg/fino/releases/latest/download/fino-installer.sh | sh
+```
+
+To install by hand, download the archive and `sha256.sum` to one directory. Check the archive, extract it and copy `fino` to a directory on your `PATH`:
 
 <!-- sample: skip="it needs a downloaded archive" -->
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf fino-0.1.0-linux-x86_64.tar.gz
+sha256sum --check --ignore-missing sha256.sum
+tar -xzf fino-x86_64-unknown-linux-gnu.tar.gz
 mkdir -p ~/.local/bin
-cp fino-0.1.0-linux-x86_64/fino ~/.local/bin/
+cp fino-x86_64-unknown-linux-gnu/fino ~/.local/bin/
 ```
 
 On macOS, use the macOS file name and `shasum -a 256` in place of `sha256sum`. The macOS binary is not notarized by Apple. If macOS refuses to open a copy that a browser downloaded, remove the mark the browser left:
@@ -30,7 +38,7 @@ On macOS, use the macOS file name and `shasum -a 256` in place of `sha256sum`. T
 xattr -d com.apple.quarantine ~/.local/bin/fino
 ```
 
-The archive also holds the licenses and a small example. [Run Fino from the archive](../../release/QUICKSTART.md)
+The archive also holds the licenses, the third-party notices and a small example. [Run Fino from the archive](../../release/QUICKSTART.md)
 
 ## Build from a checkout
 
@@ -49,15 +57,7 @@ The binary is `target/release/fino`. Copy it to a directory on your `PATH`, for 
 
 The binary needs no other files from the checkout. On x86-64 Linux it uses two libraries of the system, `libc` and `libm`, which are parts of glibc. It needs a glibc about as new as that of the system it was built on. A debug build made on Ubuntu 24.04 asks for version 2.39, so it does not start on a distribution with an older one. Alpine Linux has no glibc, so such a build does not run there. Build on the oldest distribution you want to support, and run `ldd` on the binary to list the libraries.
 
-```sh
-fino --version
-```
-
-<!-- sample: output -->
-
-```text
-fino 0.1.0
-```
+`fino --version` prints the version.
 
 ## Build features
 

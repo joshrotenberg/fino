@@ -1,0 +1,32 @@
+name: Release-plz
+
+# Keeps the release pull request up to date. When it merges, creates the `v*`
+# tag and a draft release, and the tag starts release.yml.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plz
+  cancel-in-progress: false
+
+jobs:
+  release-plz:
+    if: github.repository == 'joshrotenberg/fino'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # GitHub starts no workflow for a tag or a pull request made with
+      # GITHUB_TOKEN, so every write uses COMMITTER_TOKEN.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.COMMITTER_TOKEN }}
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        env:
+          GITHUB_TOKEN: ${{ secrets.COMMITTER_TOKEN }}

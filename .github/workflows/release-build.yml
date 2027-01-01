@@ -1,6 +1,15 @@
-name: Native release candidate qualification
+name: Release build
 
+# Builds, tests and packs the release archives. release.yml, which cargo-dist
+# generates, calls it for a version tag. Started by hand, it is a rehearsal:
+# it also makes the installer, and it publishes nothing.
 on:
+  workflow_call:
+    inputs:
+      plan:
+        description: The dist manifest that release.yml passes to every job it calls.
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       notices:
@@ -44,8 +53,11 @@ jobs:
       - name: Compare the approved notices
         if: inputs.notices != 'draft'
         run: |
+          # The approved text names the version it was approved for.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fino/Cargo.toml)
           for target in macos-arm64 linux-x86_64; do
-            cmp "release/notices/$target.txt" "$RUNNER_TEMP/notices/$target.txt"
+            sed "0,/^The Fino [^ ]* executable/s//The Fino $version executable/" \
+              "release/notices/$target.txt" | cmp - "$RUNNER_TEMP/notices/$target.txt"
           done
 
   candidate:
@@ -93,7 +105,8 @@ jobs:
           revision=$(git rev-parse HEAD)
           mkdir "$RUNNER_TEMP/reports"
           echo "revision=$revision machine=$(uname -m)" | tee "$RUNNER_TEMP/reports/revision.txt"
-          test "$revision" = "$EVENT_SHA"
+          # An annotated tag has an object of its own.
+          test "$revision" = "$(git rev-parse "$EVENT_SHA^{commit}")"
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustc +1.100.1 -vV | tee "$RUNNER_TEMP/reports/rust-version"
@@ -223,40 +236,57 @@ jobs:
           path: ${{ runner.temp }}/reports/
           overwrite: true
           if-no-files-found: warn
+      # release.yml publishes the files of every artifact named `artifacts-*`.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lane-${{ matrix.target }}
+          name: ${{ inputs.notices == 'draft' && 'draft' || 'artifacts-build-local' }}-${{ matrix.host }}
           path: ${{ runner.temp }}/candidate/
           overwrite: true
           if-no-files-found: error
 
-  pair:
+  # The installer and the checksums as release.yml makes them, tried on both systems.
+  installer:
     needs: candidate
-    runs-on: ubuntu-24.04
+    if: inputs.notices != 'draft'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: lane-*
-          path: lanes
-      - name: Verify both archives and write SHA256SUMS
-        shell: bash
-        env:
-          EVENT_SHA: ${{ github.sha }}
-          SUFFIX: ${{ inputs.notices == 'draft' && '-draft' || '' }}
+          pattern: artifacts-build-local-*
+          path: target/distrib
+          merge-multiple: true
+      - name: Make the installer and the checksums
         run: |
-          echo "revision=$EVENT_SHA"
-          mkdir pair
-          for entry in 'macos-aarch64 macos-arm64' 'linux-x86_64 linux-x86_64'; do
-            read -r target name <<< "$entry"
-            archive="fino-0.1.0-$name$SUFFIX.tar.gz"
-            cp "lanes/lane-$target/$archive" pair/
-            (cd pair && sha256sum "$archive") | tee -a pair/SHA256SUMS | cmp - "lanes/lane-$target/$archive.sha256"
-          done
-          cat pair/SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.notices == 'draft' && 'draft' || 'candidate' }}-pair-${{ github.sha }}
-          path: pair/
-          overwrite: true
-          if-no-files-found: error
+          dist=$(sed -n 's/^cargo-dist-version = "\(.*\)"$/\1/p' dist-workspace.toml)
+          curl --proto '=https' --tlsv1.2 -LsSf \
+            "https://github.com/axodotdev/cargo-dist/releases/download/v$dist/cargo-dist-installer.sh" | sh
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fino/Cargo.toml)
+          "$HOME/.cargo/bin/dist" build --tag="v$version" --artifacts=global
+          cd target/distrib
+          ls -l
+          test "$(ls fino-*.tar.gz | wc -l)" -eq 2
+          shasum -a 256 -c ./*.tar.gz.sha256 sha256.sum
+          test "$(grep -c 'fino-.*\.tar\.gz$' sha256.sum)" -eq 2
+      - name: Install with the installer
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory target/distrib &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 10 --retry-connrefused -sSf -o /dev/null http://127.0.0.1:8000/sha256.sum
+          export HOME="$RUNNER_TEMP/home"
+          mkdir "$HOME"
+          FINO_DOWNLOAD_URL=http://127.0.0.1:8000 sh target/distrib/fino-installer.sh 2>&1 | tee install.log
+          if grep "no checksums to verify" install.log; then exit 1; fi
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/fino/Cargo.toml)
+          test "$("$HOME/.local/bin/fino" --version)" = "fino $version"

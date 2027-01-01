@@ -1,28 +1,47 @@
-# Fino 0.1.0 candidate rehearsal
+# Release Fino
 
-The manual [release candidate workflow](../.github/workflows/release-candidate.yml)
-checks the dispatch SHA on macOS 15 arm64 and Ubuntu 24.04 x86_64. Both lanes
+Two tools make a release. [release-plz](https://release-plz.dev) decides the version and makes the tag. [cargo-dist](https://axodotdev.github.io/cargo-dist/) makes the GitHub release.
+
+1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change.
+2. Merging that pull request is the release. release-plz creates the tag `v<version>` and a draft GitHub release with the text from [release-plz.toml](../release-plz.toml). Nothing else creates a tag.
+3. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It builds, tests and packs both archives through [release-build.yml](../.github/workflows/release-build.yml), makes the install script and `sha256.sum`, uploads them to the draft and publishes it. This takes about 30 minutes.
+
+When a job of step 3 fails, the draft stays unpublished. Run the failed jobs again. If the upload itself stopped part-way, delete the files of the draft first. If the draft is missing, create it with `gh release create v<version> --draft --verify-tag`.
+
+Do not edit `release.yml`. Change `dist-workspace.toml` and run `dist generate` with the version of cargo-dist that the file names. Every pull request runs `dist plan`, which fails when the two differ.
+
+Neither crate is published to crates.io. Versions come from the tags.
+
+## Secrets
+
+| Name | Use |
+| --- | --- |
+| `COMMITTER_TOKEN` | A personal access token for this repository with read and write access to contents and pull requests. release-plz uses it for the pull request, the tag and the draft, because GitHub starts no workflow for what `GITHUB_TOKEN` creates. |
+
+## Rehearsal
+
+Started by hand, `release-build.yml` does the same build and publishes nothing. Its results are workflow artifacts:
+
+```sh
+gh workflow run release-build.yml --ref "$branch"
+```
+
+It checks the dispatched commit on macOS 15 arm64 and Ubuntu 24.04 x86_64. Both lanes
 run the package tests without the default features and the selected release-feature tests. macOS
 also verifies the pinned Lune and Lute archives and runs the compatibility
 comparison. [Compatibility pins](../docs/runtime-compatibility.md#release-pins)
+After both lanes, it makes the install script and installs from the new archives on both systems.
 
-The dispatch chooses the notices. `approved`, the default, requires
-`release/notices` to hold the exact text that the workflow generates for the
-current lock file. `draft` packages the generated text for a rehearsal, and the
-archives then have `-draft` in their names. Neither choice publishes anything:
-the workflow has read access and stores its results as workflow artifacts.
-
-```sh
-gh workflow run release-candidate.yml --ref "$branch" -f notices=draft
-```
+`release/notices` must hold the exact text that the workflow generates for the
+current lock file, apart from Fino's own version number. A release stops when it does not. To
+rehearse before new notices are approved, add `-f notices=draft`. This packages
+the generated text, and the archives then have `-draft` in their names.
 
 Each lane retains its revision, runtime report, link map, native dependencies,
 and installed runner and standalone measurements. It fails when a linked package
 or static archive has no entry in the notices. On Linux the map names only the
 packages with C, C++ or assembly code; the generator requires a text for every
-package in the target graph and every procedural macro. After both lanes pass,
-the workflow verifies their archive digests and stores both archives and one
-`SHA256SUMS` as a workflow artifact. Windows has its own compatibility lane in the
+package in the target graph and every procedural macro. Windows has its own compatibility lane in the
 [runtime qualification workflow](../.github/workflows/runtime-qualification.yml).
 
 ## Local rehearsal

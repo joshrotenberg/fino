@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 publish = false
+description = "A Luau runtime for scripts, project automation and agent tools"
+repository = "https://github.com/joshrotenberg/fino"
+
+# cargo-dist skips a package with `publish = false` unless this is set.
+[package.metadata.dist]
+dist = true
 
 [features]
 default = ["mcp", "sqlite"]
