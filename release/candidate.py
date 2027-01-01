@@ -2,9 +2,11 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -12,11 +14,14 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "crates/fino/examples"
-VERSION = "0.1.0"
+VERSION = tomllib.loads((ROOT / "crates/fino/Cargo.toml").read_text())["package"]["version"]
 TARGETS = {("Darwin", "arm64"): "macos-arm64", ("Linux", "x86_64"): "linux-x86_64"}
+# cargo-dist and its installer expect an archive under the name of its Rust target.
+TRIPLES = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
 LICENSE_FILES = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE")
 FILES = ("fino", *LICENSE_FILES, "THIRD-PARTY-NOTICES.txt", "QUICKSTART.md", "script.luau", "fino.toml")
 
@@ -178,6 +183,14 @@ def stage(runner, dest, legal):
     inputs = {"fino": runner, "script.luau": EXAMPLES / "script.luau", **legal}
     for name, source in inputs.items():
         shutil.copyfile(source, dest / name)
+    if legal:
+        # The approved text names the version it was approved for. Nothing else may differ.
+        notices = dest / "THIRD-PARTY-NOTICES.txt"
+        text, count = re.subn(rb"(?m)^The Fino \S+ executable", f"The Fino {VERSION} executable".encode(),
+                              notices.read_bytes())
+        if count != 1:
+            raise ValueError("the notices do not name the Fino version")
+        notices.write_bytes(text)
     (dest / "fino").chmod(0o755)
     (dest / "fino.toml").write_text('version = 1\n\n[tasks.hello]\nfile = "script.luau"\n')
     if legal:
@@ -232,7 +245,7 @@ def main():
         raise ValueError("candidate smoke requires native macOS arm64 or Linux x86_64")
     check_architecture(runner, target)
     # Nobody has approved the notices in a fixture archive, so its name says that it is a draft.
-    stem = f"fino-{VERSION}-{target}" + ("-draft" if args.fixture_inputs else "")
+    stem = f"fino-{TRIPLES[target]}" + ("-draft" if args.fixture_inputs else "")
     legal = {}
     if args.output is not None:
         if os.path.lexists(args.output):
@@ -280,6 +293,10 @@ def main():
             if digest(output) != checksum:
                 raise ValueError(f"archive checksum mismatch: {output}")
             (args.output / f"{archive.name}.sha256").write_text(f"{checksum}  {archive.name}\n")
+            # cargo-dist takes the checksum for sha256.sum and the installer from here.
+            (args.output / f"{TRIPLES[target]}-dist-manifest.json").write_text(json.dumps({"artifacts": {
+                archive.name: {"name": archive.name, "kind": "executable-zip",
+                               "target_triples": [TRIPLES[target]], "checksums": {"sha256": checksum}}}}))
         except BaseException:
             shutil.rmtree(args.output)
             raise

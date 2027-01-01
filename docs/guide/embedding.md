@@ -4,16 +4,18 @@ A Rust program can load Fino modules into its own Luau VM, call their functions 
 
 ## Add the dependency and call a function
 
-If your Rust project and the `fino` checkout share a parent directory, add this to your project’s `Cargo.toml`.
+Add this to your project’s `Cargo.toml`.
 
 ```toml
 [dependencies]
-fino = { path = "../fino/crates/fino" }
+fino = "0.1"
 ```
+
+To use a checkout that shares a parent directory with your project, write `fino = { path = "../fino/crates/fino" }`.
 
 SQLite and MCP support are on by default and add their dependencies to your build. Leave them out with `default-features = false`, and keep one of them with `features = ["sqlite"]` or `features = ["mcp"]`.
 
-Keep the checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at the checkout root. A build for another target needs the C and C++ toolchain for the host as well. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
+Keep such a checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at its root. A build for another target needs the C and C++ toolchain for the host as well. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
 
 Run the embedding example from the Fino checkout root.
 
