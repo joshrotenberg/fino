@@ -18,7 +18,7 @@ install-path = "~/.local/bin"
 # Whether to install an updater program
 install-updater = false
 # Which actions to run on pull requests
-pr-run-mode = "upload"
+pr-run-mode = "plan"
 # release-build.yml builds, tests and packs the archives
 build-local-artifacts = false
 local-artifacts-jobs = ["./release-build"]

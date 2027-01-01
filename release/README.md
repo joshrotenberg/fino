@@ -2,7 +2,7 @@
 
 Two tools make a release. [release-plz](https://release-plz.dev) decides the version and makes the tag. [cargo-dist](https://axodotdev.github.io/cargo-dist/) makes the GitHub release.
 
-1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change.
+1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change. A change outside `crates/` opens no release on its own. It goes out with the next one.
 2. Mark that pull request ready. This starts [release-build.yml](../.github/workflows/release-build.yml) on it, which builds, tests and packs the two crates and both archives in about 30 minutes. Merge only when it passes: a version on crates.io cannot be replaced.
 3. Merging the pull request is the release. release-plz publishes `fino-convert` and `fino` to crates.io, creates the tag `v<version>` and makes a draft GitHub release with the text from [release-plz.toml](../release-plz.toml).
 4. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It runs `release-build.yml` again on the tagged commit, makes the install script and `sha256.sum`, uploads them with the archives to the draft and publishes it.

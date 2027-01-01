@@ -80,10 +80,10 @@ def verify_native_sources(inputs):
 
 
 def locked_packages():
-    """Read Cargo.lock, which must match its pin in everything but Fino's own version."""
+    """Read Cargo.lock, which must match its pin in everything but the versions of Fino's crates."""
     data = (ROOT / "Cargo.lock").read_bytes().replace(b"\r\n", b"\n")
-    own = f'name = "fino"\nversion = "{FINO_VERSION}"\n'.encode()
-    if digest(data.replace(own, b'name = "fino"\nversion = "0.1.0"\n')) != LOCK_SHA256:
+    own = rb'(name = "fino(?:-convert)?"\nversion = )"[^"]+"'
+    if digest(re.sub(own, rb'\1"0.1.0"', data)) != LOCK_SHA256:
         raise ValueError("pinned checkout input changed: Cargo.lock")
     return tomllib.loads(data.decode())["package"]
 
