@@ -16,6 +16,7 @@ on:
       - scripts/site.luau
       - site/**
       - vendor/luau-analysis/**
+      - vendor/taro/**
   push:
     branches: [main]
     paths: *paths
