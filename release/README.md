@@ -10,10 +10,10 @@ Two tools make a release. [release-plz](https://release-plz.dev) decides the ver
 | Problem | What to do |
 | --- | --- |
 | The `release` job failed before `fino` was on crates.io | Run it again. It skips `fino-convert` if that is already published. |
-| The `release` job failed after `fino` was on crates.io, and the tag is missing | Running it again does not help. Create the tag on the merge commit with your own account: `git tag v<version> <commit>` and `git push origin v<version>`. Then create the draft as in the next row. |
-| The draft is missing | `gh release create v<version> --draft --verify-tag --title "Fino <version>"` |
+| The `release` job failed after `fino` was on crates.io, and the tag is missing | Running it again does not help. Once no `release` job is running, create the tag on the merge commit with your own account: `git tag v<version> <commit>` and `git push origin v<version>`. Then create the draft as in the next row. |
+| The draft is missing | `gh release create v<version> --draft --verify-tag --title "Fino <version>" --notes "<text>"`, with the text from `release-plz.toml` |
 | A job of `release.yml` failed | The GitHub release stays a draft. Run the failed jobs again. If the upload stopped part-way, delete the files of the draft first. |
-| The commit is at fault, and `fino` is not on crates.io | Merge the fix from a branch whose name starts with `release-plz-`, such as `release-plz-fix`. Its merge releases the same version. release-plz opens no new pull request for a version that is on `main` and not published. |
+| The commit is at fault, and `fino` is not on crates.io | Make the fix on a branch whose name starts with `release-plz-`, such as `release-plz-fix`, and wait for `release-build.yml` on its pull request. The merge releases the same version. If the fix changes `fino-convert` and that is already published, also raise the version of `fino-convert`. release-plz opens no new pull request for a version that is on `main` and not published. |
 | The commit is at fault, and `fino` is on crates.io | Fix it on `main` and release the next version. |
 
 Do not edit `release.yml`. Change `dist-workspace.toml` and run `dist generate` with the version of cargo-dist that the file names. Every pull request runs `dist plan`, which fails when the two differ.
