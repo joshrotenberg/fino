@@ -130,7 +130,7 @@ pub(crate) fn load_prebuilt<T>(
 }
 
 /// Without the `host` feature Luau has no native code generation to switch.
-fn enable_native_code(lua: &mlua::Lua, enabled: bool) {
+pub(crate) fn enable_native_code(lua: &mlua::Lua, enabled: bool) {
     #[cfg(feature = "host")]
     lua.enable_jit(enabled);
     #[cfg(not(feature = "host"))]
