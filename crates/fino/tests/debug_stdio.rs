@@ -398,6 +398,39 @@ fn the_same_breakpoint_can_stop_again_after_continue() {
 }
 
 #[test]
+fn a_breakpoint_in_a_taro_file_stops_on_its_line() {
+    let project = tempfile::tempdir().unwrap();
+    let source = project.path().canonicalize().unwrap().join("area.taro");
+    fs::write(
+        &source,
+        "#!/usr/bin/env fino\n; a comment\n(fn area [w: number\n          h: number]\n  (local both (* w h))\n  \
+         (print\n    both))\n(area 2 3)\n",
+    )
+    .unwrap();
+    let mut client = Client::start(fino(), project.path());
+    client.initialize();
+    client.request("launch", json!({"program": source}));
+    client.request(
+        "setBreakpoints",
+        json!({"source": {"path": source}, "breakpoints": [{"line": 6}]}),
+    );
+    client.request("configurationDone", json!({}));
+    let stopped = client.event("stopped");
+    let thread = &stopped["threadId"];
+    let trace = client.request("stackTrace", json!({"threadId": thread}));
+    let frames = trace["stackFrames"].as_array().unwrap();
+    let lines: Vec<_> = frames.iter().map(|frame| &frame["line"]).collect();
+    assert_eq!(lines, [6, 8], "{trace}");
+    assert_eq!(frames[0]["name"], "area");
+    client.request("continue", json!({"threadId": thread}));
+    assert_eq!(client.event("output")["output"], "6\n");
+    assert_eq!(client.event("exited")["exitCode"], 0);
+    client.event("terminated");
+    client.request("disconnect", json!({}));
+    client.close();
+}
+
+#[test]
 fn a_script_exit_reports_its_status_and_message() {
     let project = tempfile::tempdir().unwrap();
     let source = project.path().join("exit.luau");

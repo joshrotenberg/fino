@@ -4,6 +4,10 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ## Unreleased
 
+### Added
+
+- `fino` runs, checks, tests, builds and debugs `.taro` files, written in [Taro](https://github.com/fino-run/taro) 0.3.0, a small Lisp that compiles to typed Luau. Taro and Luau modules can require each other, and messages name the lines of the Taro file. In a Taro file, a plain name such as `fs` is the `@fino` module of that name. [Write a script in Taro](docs/guide/taro.md)
+
 ## 0.1.0 - 2027-01-01
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)

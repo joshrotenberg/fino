@@ -272,7 +272,7 @@ hello, Ada
 hello, --help
 ```
 
-Every argument reaches the script, also `--help`. The file name must end in `.luau` or `.lua`. A script with a `#!` line can return any value. A direct run prints the first one, unless it is `nil`.
+Every argument reaches the script, also `--help`. The file name must end in `.luau`, `.lua` or `.taro`. [Taro](taro.md) A script with a `#!` line can return any value. A direct run prints the first one, unless it is `nil`.
 
 A symbolic link gives the script a shorter name. Put the link in a directory on your `PATH` to call it from anywhere.
 

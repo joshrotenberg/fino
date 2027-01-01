@@ -93,7 +93,7 @@ A task that calls [`process.exit`](errors.md#exit-with-a-status) with status 0 i
 fino tasks watch report --help -- "two words"
 ```
 
-`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau` and `.lua` under the manifest directory. Save a watched source such as `verify.luau` or the manifest to rerun the graph after editing an external task file. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
+`fino tasks watch` validates the manifest and task graph, then runs the task immediately. It watches the selected manifest and source files with extensions `.luau`, `.lua` and `.taro` under the manifest directory. Save a watched source such as `verify.luau` or the manifest to rerun the graph after editing an external task file. Edits during a run are coalesced, and each run rereads the manifest and starts a fresh VM so imports reflect the current files. Once watching starts, an invalid manifest or a task failure prints a diagnostic and waits for the next edit. On Unix, press Ctrl-C to stop watching and cancel an active run.
 
 Keep generated source files outside the project directory to prevent builds from triggering themselves. After moving a directory, save a source file or the manifest to trigger a rebuild if the watcher reports only the directory change.
 

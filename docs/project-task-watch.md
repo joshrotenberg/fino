@@ -60,7 +60,7 @@ Run each command separately. Wait for its result in terminal 1 before continuing
 printf '%s\n' 'return "edited"' > "${fino_label:?}"
 ```
 
-Wait for `edited --help|two words`. Fino watches the selected manifest and the `.luau` and `.lua` files under `app/`. Each run reads the updated module.
+Wait for `edited --help|two words`. Fino watches the selected manifest and the `.luau`, `.lua` and `.taro` files under `app/`. Each run reads the updated module.
 
 Now make the module fail deliberately.
 

@@ -7,6 +7,7 @@
 - [Install Fino](guide/install.md)
 - [Your first script](guide/first-script.md)
 - [Scripts and modules](guide/scripts.md)
+- [Write a script in Taro](guide/taro.md)
 
 # Everyday tasks
 
