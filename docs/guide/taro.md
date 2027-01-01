@@ -99,7 +99,7 @@ fino total.luau
 9
 ```
 
-When `area.taro` and `area.luau` are both there, `./area` is the Taro file, because the `taro` command writes its output to `area.luau`. Write `./area.luau` for the other.
+When `area.taro` and `area.luau` are both there, `./area` is the Taro file, because the `taro` command writes its output to `area.luau`. Write `./area.luau` for the other. With `area.lua` in place of `area.luau`, `./area` is an error, as it is for `area.lua` and `area.luau`.
 
 | Library | On fino |
 | --- | --- |
@@ -137,7 +137,7 @@ price.taro:4:17: TypeError: Expected this to be 'number', but got 'string'
 
 ## Test
 
-`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. It can do both, and then every function in the table is a case too. A `.test.luau` file beside a `.test.taro` file of the same name does not run, because the `taro` command writes its output there.
+`fino test` finds `*.test.taro`, and the names that the `taro` command uses, `*_test.taro` and `*-test.taro`. A file defines its cases with `deftest`, or returns a table of functions that take `ctx`, as a [Luau suite](testing.md) does. It can do both, and then every function in the table is a case too. Without file names, `fino test` skips a `.test.luau` file beside a `.test.taro` file of the same name, because the `taro` command writes its output there.
 
 <!-- sample: file=area_test.taro -->
 
