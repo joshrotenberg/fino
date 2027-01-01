@@ -4,9 +4,15 @@ use std::{
     path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix},
 };
 
-use mlua::{Lua, Table, Value};
+use mlua::{BorrowedStr, Error, Lua, Table, Value};
 
-use crate::fs::path_string;
+pub(crate) fn path_string(value: &Value, operation: &str) -> mlua::Result<BorrowedStr> {
+    let Value::String(path) = value else {
+        return Err(Error::runtime(format!("{operation} expects a string path")));
+    };
+    path.to_str()
+        .map_err(|_| Error::runtime(format!("{operation} expects a UTF-8 path")))
+}
 
 /// Create a `ctx.path` provider for lexical operations on UTF-8 paths under
 /// this OS's path rules.

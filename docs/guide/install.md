@@ -73,15 +73,16 @@ The binary needs no other files from the checkout. On x86-64 Linux it uses two l
 
 ## Build features
 
-Three parts are Cargo features, chosen at build time. Two of them are on by default.
+These parts are Cargo features, chosen at build time.
 
 | Feature | Default | What it adds |
 | --- | --- | --- |
+| `host` | On | The `fino` command, processes, HTTP, TCP and file watches. `sqlite` and `mcp` turn it on. |
 | `sqlite` | On | The `@fino/sqlite` module. SQLite itself is part of the binary. |
 | `mcp` | On | The `@fino/mcp` module and the `fino mcp` commands. Pass `--mcp` when you run them. |
 | `lua-conversion` | Off | `fino convert`, which translates [Lua modules](lua-conversion.md). |
 
-Add a feature with `--features lua-conversion`. Leave the default ones out with `--no-default-features`, and name the one you want to keep with `--features` after it.
+Add a feature with `--features lua-conversion`. To leave out SQLite and MCP, use `--no-default-features --features host`. The published 0.1.0 has no `host` feature, and there `--no-default-features` alone leaves both out. To leave out one of them, name the other one: `--no-default-features --features sqlite`. Without `host` there is only [the Rust library](embedding.md#leave-out-the-operating-system).
 
 ## Platforms
 

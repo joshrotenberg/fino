@@ -13,7 +13,7 @@ fino = "0.1"
 
 To use a checkout that shares a parent directory with your project, write `fino = { path = "../fino/crates/fino" }`.
 
-SQLite and MCP support are on by default and add their dependencies to your build. Leave them out with `default-features = false`, and keep one of them with `features = ["sqlite"]` or `features = ["mcp"]`.
+SQLite and MCP support are on by default and add their dependencies to your build. Leave them out with `default-features = false, features = ["host"]`, and keep one of them with `features = ["sqlite"]` or `features = ["mcp"]` in place of `["host"]`. Fino 0.1.0 has no `host` feature, and `default-features = false` alone leaves both out there.
 
 Keep such a checkout intact. Fino’s build script reads `Cargo.lock` and compiles sources from `vendor/luau-analysis/` at its root. A build for another target needs the C and C++ toolchain for the host as well. Import VM types such as `Lua`, `Function` and `Table` from `fino::mlua`.
 
@@ -35,6 +35,19 @@ tea 27.00
 The example creates a table in its own Luau VM, loads the Fino module once with `fino::load_module(&lua, path)`, and saves its exported `refresh` function. The host changes the row quantity from 4 to 6 between calls. Both calls return the original table. The host controls its VM’s native codegen and can opt into the same process provider as the CLI through `fino::standard_context`. [Rust example](../../crates/fino/examples/embed.rs)
 
 On Apple Silicon, the discount helper was executing natively immediately before and after the arithmetic with codegen enabled. The interpreter produced the same total. A [regression test](../../crates/fino/tests/milestone.rs) repeats both runs in fresh VMs.
+
+## Leave out the operating system
+
+The `host` feature holds everything that needs an operating system: processes, HTTP, TCP, file watches, the event loop, the `fino` command and Luau's native code generation. A Rust program that only runs and checks scripts can do without it and without its dependencies, such as Tokio, Hyper and Rustls.
+
+```toml
+[dependencies]
+fino = { path = "../fino/crates/fino", default-features = false }
+```
+
+That build has the VM, the module loader, the type checker, `InterruptHandle`, bundles, the inline prompt behind `Repl`, and the modules that work on values: `array`, `base64`, `csv`, `gzip`, `hash`, `json`, `jsonrpc`, `path`, `regex`, `sse`, `task`, `time`, `toml` and `yaml`. `standard_io`, `environment` and `native_paths` make `ctx.io`, `ctx.env` and `ctx.path`. With the first two, `cli` works too. `standard_context` gives `ctx.task`, whose waits sleep in steps of at most 5 ms, and a `ctx.process` that holds only `exit`. Every module can still be required and checked. A call that needs a provider or a function the context lacks raises an error that says so, such as `process provider does not support process.run`.
+
+Add `features = ["files"]` for `disk_filesystem`, which gives `ctx.fs` without `fs.watch`.
 
 ## Run a script from Rust
 

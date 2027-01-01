@@ -38,7 +38,7 @@ gh workflow run release-build.yml --ref "$branch"
 ```
 
 It checks the dispatched commit on macOS 15 arm64 and Ubuntu 24.04 x86_64. Both lanes
-run the package tests without the default features and the selected release-feature tests. macOS
+run the package tests without SQLite and MCP and the selected release-feature tests. macOS
 also verifies the pinned Lune and Lute archives and runs the compatibility
 comparison. [Compatibility pins](../docs/runtime-compatibility.md#release-pins)
 After both lanes, it makes the install script and installs from the new archives on both systems.

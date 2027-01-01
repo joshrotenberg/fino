@@ -9,6 +9,10 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 - `@fino/cli` reads the arguments, options and subcommands of a script. A table describes them, and `cli.parse` returns a typed table, prints the help and reports a wrong command line with status 2. `fino check` knows the type of each value and reports a mistake in the description. [Parse options](docs/guide/arguments.md#parse-options)
 - `fino` runs, checks, tests, builds and debugs `.taro` files, written in [Taro](https://github.com/fino-run/taro) 0.3.0, a small Lisp that compiles to typed Luau. Taro and Luau modules can require each other, and messages name the lines of the Taro file. In a Taro file, a plain name such as `fs` is the `@fino` module of that name. Where `x.taro` and `x.luau` are in one directory, `require("./x")` now loads the Taro file, also from Luau. With `x.taro` and `x.lua` there, it is an error. [Write a script in Taro](docs/guide/taro.md)
 
+### Changed
+
+- **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
+
 ## 0.1.0 - 2027-01-01
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)

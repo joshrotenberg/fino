@@ -27,7 +27,7 @@ use rusqlite::{
     types::{Value as SqlValue, ValueRef},
 };
 
-use crate::{InterruptHandle, fs::path_string, scoped_call, seconds};
+use crate::{InterruptHandle, paths::path_string, scoped_call, seconds};
 
 pub use rusqlite::Connection;
 

@@ -11,10 +11,50 @@ keywords = ["luau", "lua", "runtime", "scripting", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 [features]
-default = ["mcp", "sqlite"]
+default = ["host", "mcp", "sqlite"]
+# The file provider. It needs a file system behind the standard library.
+files = ["dep:glob", "dep:rustix", "dep:tempfile", "dep:windows-sys"]
+# What needs an operating system: processes, HTTP, TCP, file watches, the event
+# loop, native code generation and the `fino` command.
+host = [
+    "files",
+    "dep:errno",
+    "dep:fluent-uri",
+    "dep:futures-util",
+    "dep:http-body-util",
+    "dep:httparse",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:libc",
+    "dep:libsui",
+    "dep:mio",
+    "dep:notify",
+    "dep:object",
+    "dep:rustls",
+    "dep:rustyline",
+    "dep:signal-hook",
+    "dep:socket2",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tokio-tungstenite",
+    "dep:unicode-segmentation",
+    "dep:webpki-roots",
+    "mlua/luau-jit",
+    "rustix/event",
+    "rustix/mm",
+    "rustix/pty",
+    "rustix/shm",
+    "rustix/stdio",
+    "rustix/termios",
+]
 lua-conversion = ["dep:fino-convert"]
-mcp = ["dep:async-trait", "dep:axum", "dep:reqwest", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
-sqlite = ["dep:rusqlite"]
+mcp = ["host", "dep:async-trait", "dep:axum", "dep:reqwest", "dep:tower-mcp", "mlua/serde", "tokio/fs", "tokio/process", "tokio/signal"]
+sqlite = ["host", "dep:rusqlite"]
+
+[[bin]]
+name = "fino"
+path = "src/main.rs"
+required-features = ["host"]
 
 [[example]]
 name = "bench_lua_conversion"
@@ -32,60 +72,61 @@ base64 = "0.23"
 csv = "1.4"
 fino-convert = { version = "0.1.0", path = "../fino-convert", optional = true }
 flate2 = "1"
-fluent-uri = "0.4"
+fluent-uri = { version = "0.4", optional = true }
 full_moon = { version = "3.1.0", features = ["luau"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-glob = "0.3.4"
-http-body-util = "0.1"
-httparse = "1"
-hyper = { version = "1", features = ["client", "http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-mio = { version = "1", features = ["net", "os-ext", "os-poll"] }
-mlua = { version = "=0.12.3", features = ["luau-jit"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+glob = { version = "0.3.4", optional = true }
+http-body-util = { version = "0.1", optional = true }
+httparse = { version = "1", optional = true }
+hyper = { version = "1", features = ["client", "http1", "server"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+mio = { version = "1", features = ["net", "os-ext", "os-poll"], optional = true }
+mlua = { version = "=0.12.3", features = ["luau"] }
 # The native analyzer shares the VM and compiler even in a downstream Cargo workspace.
 mlua-sys = "=0.14.0"
-notify = "9.0.0"
+notify = { version = "9.0.0", optional = true }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, optional = true }
 rusqlite = { version = "0.43", default-features = false, features = ["backup", "bundled", "hooks"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
-rustyline = { version = "19.0", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
+rustyline = { version = "19.0", default-features = false, optional = true }
 # `yaml.decode` counts tokens by the calls that this version makes (`src/yaml/input.rs`).
 saphyr-parser = "=0.4.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
-socket2 = "0.6"
-tempfile = "3"
+socket2 = { version = "0.6", optional = true }
+tempfile = { version = "3", optional = true }
 time = { version = "0.3", features = ["formatting", "parsing"] }
-tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"], optional = true }
 tower-mcp = { version = "=0.30.0", default-features = false, features = ["http", "http-client", "schema-validation"], optional = true }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 toml_parser = { version = "1.1", default-features = false, features = ["alloc"] }
 toml_writer = { version = "1.2", default-features = false }
-unicode-segmentation = "1"
-webpki-roots = "1"
+unicode-segmentation = { version = "1", optional = true }
+webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
+tempfile = "3"
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 [target.'cfg(unix)'.dependencies]
-errno = "0.3"
+errno = { version = "0.3", optional = true }
 # Starts children and the process that stops them if Fino is killed.
-libc = "0.2"
-rustix = { version = "1.1", features = ["event", "fs", "mm", "process", "pty", "shm", "stdio", "termios"] }
-signal-hook = "0.3.18"
+libc = { version = "0.2", optional = true }
+rustix = { version = "1.1", features = ["fs", "process"], optional = true }
+signal-hook = { version = "0.3.18", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_SystemServices"] }
+windows-sys = { version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_SystemServices"], optional = true }
 
 [target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_pointer_width = "64"), windows))'.dependencies]
-libsui = "0.16.4"
+libsui = { version = "0.16.4", optional = true }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-object = { version = "0.36.3", default-features = false, features = ["read_core", "macho", "std"] }
+object = { version = "0.36.3", default-features = false, features = ["read_core", "macho", "std"], optional = true }
 
 [build-dependencies]
 # The build script links the analyzer archive of an earlier run with

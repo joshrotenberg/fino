@@ -4,7 +4,7 @@
 //! signal handler or on another thread. Writing to a descriptor the sleeping
 //! loop watches is the one thing a signal handler may do to wake it.
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "host"))]
 mod descriptor {
     use std::{
         io::{self, Read},
@@ -117,16 +117,16 @@ mod descriptor {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "host"))]
 pub(crate) use descriptor::LoopWake;
 
 /// Without a descriptor to watch, a sleeping loop looks at the handle on a
 /// timer instead.
-#[cfg(not(unix))]
+#[cfg(not(all(unix, feature = "host")))]
 #[derive(Default)]
 pub(crate) struct LoopWake;
 
-#[cfg(not(unix))]
+#[cfg(not(all(unix, feature = "host")))]
 impl LoopWake {
     pub(crate) fn signal(&self) {}
 }

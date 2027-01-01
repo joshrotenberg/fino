@@ -135,9 +135,9 @@ jobs:
       - name: Check source
         run: |
           cargo +1.100.1 fmt --all -- --check
-          # The build without the default features. The next step tests the one that ships.
-          cargo +1.100.1 clippy --release --locked -p fino --all-targets --no-default-features -- -D warnings
-          cargo +1.100.1 test --locked --release -p fino --no-default-features
+          # The runtime without SQLite and MCP. The next step tests the one that ships.
+          cargo +1.100.1 clippy --release --locked -p fino --all-targets --no-default-features --features host -- -D warnings
+          cargo +1.100.1 test --locked --release -p fino --no-default-features --features host
       - name: Qualify release features
         env:
           FINO_QUALIFICATION_REPORT: ${{ runner.temp }}/reports/qualification.json

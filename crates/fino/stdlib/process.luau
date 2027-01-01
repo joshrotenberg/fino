@@ -175,6 +175,7 @@ end
 
 local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
     check(ctx, "process", "process.run")
+    local start = assert(ctx.process.run, "process provider does not support process.run")
     local provider: RunProvider = ctx.process :: any
     -- A task lets the scope's other tasks run while it waits. It cannot do so
     -- from a callback of native code, such as the body of `task.with_timeout`.
@@ -183,12 +184,12 @@ local function run(ctx: Context, argv: Args, options: RunOptions?): RunResult
         local begin = provider.begin_run
         -- A cancelled scope and one without a host owner cannot own a program.
         local owned, owner = pcall(scope.resource_owner)
-        local running = if begin ~= nil and owned then begin(owner, provider.run, argv, options) else nil
+        local running = if begin ~= nil and owned then begin(owner, start, argv, options) else nil
         if running ~= nil then
             return runIn(scope, running)
         end
     end
-    return provider.run(argv, options)
+    return start(argv, options)
 end
 
 local function shellArgv(source: string, args: Args?): Args
@@ -288,7 +289,8 @@ end
 
 local function spawn(ctx: SpawnContext, scope: task.Scope, argv: Args, options: SpawnOptions?): Child
     check(ctx, "process", "process.spawn")
-    return childHandle(scope, ctx.process.spawn(scope.resource_owner(), argv, options))
+    local start = assert(ctx.process.spawn, "process provider does not support process.spawn")
+    return childHandle(scope, start(scope.resource_owner(), argv, options))
 end
 
 local function spawnShell(ctx: SpawnContext, scope: task.Scope, source: string, args: Args?, options: SpawnOptions?): Child
@@ -298,9 +300,10 @@ end
 
 local function pipeline(ctx: PipelineContext, scope: task.Scope, stages: {Args}, options: SpawnOptions?): Pipeline
     check(ctx, "process", "process.pipeline")
+    local start = assert(ctx.process.pipeline, "process provider does not support process.pipeline")
     local children: {Child} = {}
     local pids: {number} = {}
-    for index, pipes in ctx.process.pipeline(scope.resource_owner(), stages, options) do
+    for index, pipes in start(scope.resource_owner(), stages, options) do
         children[index] = childHandle(scope, pipes)
         pids[index] = pipes.pid
     end

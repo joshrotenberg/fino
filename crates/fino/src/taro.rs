@@ -131,7 +131,7 @@ fn compiler() -> mlua::Result<Rc<Compiler>> {
     }
     let lua = Lua::new();
     // Most files take less time to compile than native code for the compiler.
-    lua.enable_jit(false);
+    stdlib::enable_native_code(&lua, false);
     lua.set_compiler(stdlib::standard_module_compiler());
     lua.set_interrupt(|_| {
         crate::InterruptHandle::check_active()?;

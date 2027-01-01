@@ -7,46 +7,64 @@ mod csv;
 mod data_tables;
 mod environment;
 mod errors;
+#[cfg(feature = "host")]
+mod event_loop;
+#[cfg(not(feature = "host"))]
+#[path = "event_loop/absent.rs"]
 mod event_loop;
 mod exit;
+#[cfg(feature = "files")]
 mod fs;
 mod gzip;
 mod hash;
+#[cfg(feature = "host")]
 mod http;
+mod http_error;
 mod interrupt;
 mod introspection;
 mod json;
 pub mod jsonrpc;
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 #[path = "../tests/support/loopback.rs"]
 mod loopback;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod modules;
 mod namespaces;
+#[cfg(feature = "host")]
 mod network;
 mod output;
 mod paths;
+#[cfg(feature = "host")]
 mod process;
 mod regex;
 mod repl;
 mod repl_text;
 mod scoped_call;
+#[cfg(feature = "host")]
 mod seconds;
+mod signal;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+mod sse;
 mod stdlib;
 mod taro;
 mod task_clock;
+// Only providers that need `files` or `host` register resources.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 mod task_resources;
 mod task_scheduler;
+#[cfg(feature = "host")]
 mod task_worker;
+#[cfg(feature = "host")]
 mod tcp;
 mod time;
 mod toml;
 mod yaml;
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
+#[cfg(feature = "host")]
+use std::time::Duration;
 
 pub use check::{
     CheckDiagnostic, CheckPosition, CheckRange, CheckReport, CheckSeverity,
@@ -57,8 +75,9 @@ pub use errors::shorten_caught_errors;
 pub use exit::ScriptExit;
 #[cfg(feature = "lua-conversion")]
 pub use fino_convert as lua_conversion;
+#[cfg(feature = "files")]
 pub use fs::{bounded_file_reader, disk_filesystem, filesystem};
-pub use http::HttpError;
+pub use http_error::HttpError;
 pub use interrupt::{DeadlineExceeded, InterruptHandle, Interrupted};
 pub use json::{encode_json, json_to_luau};
 pub use mlua;
@@ -69,8 +88,9 @@ pub use namespaces::{Namespaces, install_lune_fs, install_lune_process};
 pub use output::{ClosedStdout, NoReader};
 pub use output::{standard_io, standard_output};
 pub use paths::native_paths;
+#[cfg(feature = "host")]
 pub use process::ProcessError;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "host"))]
 #[doc(hidden)]
 pub use process::child_guard;
 pub use repl::{Repl, ReplInput};
@@ -78,6 +98,7 @@ pub use scoped_call::call;
 #[doc(hidden)]
 pub use scoped_call::uncaught_in_thread;
 pub use stdlib::{standard_module_compiler, use_prebuilt_standard_modules};
+#[cfg(feature = "host")]
 pub use tcp::TcpError;
 
 /// A runnable file. A top-level script is a callable chunk that takes
@@ -255,15 +276,20 @@ fn module_exports(path: &Path, export: Value) -> mlua::Result<Table> {
 
 /// Construct a context with Fino's process provider and task clock. Embedders can pass an
 /// application-defined table instead. Creating this table installs no globals
-/// or signal handlers.
+/// or signal handlers. Without the `host` feature, `ctx.process` holds only `exit`.
 pub fn standard_context(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Table> {
     let ctx = lua.create_table()?;
     ctx.raw_set("task", task_clock::module(lua, interrupt.clone())?)?;
-    ctx.raw_set("process", process::module(lua, interrupt)?)?;
+    #[cfg(feature = "host")]
+    let process = process::module(lua, interrupt)?;
+    #[cfg(not(feature = "host"))]
+    let process = lua.create_table_from([("exit", exit::function(lua, interrupt)?)])?;
+    ctx.raw_set("process", process)?;
     Ok(ctx)
 }
 
 /// Limits the host places on the standard HTTP provider.
+#[cfg(feature = "host")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HttpLimits {
@@ -287,6 +313,7 @@ pub struct HttpLimits {
     pub server_output_buffer: usize,
 }
 
+#[cfg(feature = "host")]
 impl Default for HttpLimits {
     fn default() -> Self {
         Self {
@@ -299,6 +326,7 @@ impl Default for HttpLimits {
     }
 }
 
+#[cfg(feature = "host")]
 impl HttpLimits {
     /// Replace the number of connections one listener keeps open.
     pub fn with_server_connections(mut self, connections: usize) -> Self {
@@ -332,17 +360,20 @@ impl HttpLimits {
 }
 
 /// Grant the standard outbound HTTP and WebSocket clients and plain loopback listeners.
+#[cfg(feature = "host")]
 pub fn install_http(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     install_http_with_limits(lua, ctx, None, HttpLimits::default())
 }
 
 /// Grant the HTTP provider with the supplied PEM certificates as HTTPS and WSS trust roots.
+#[cfg(feature = "host")]
 pub fn install_http_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
     install_http_with_limits(lua, ctx, Some(ca_pem), HttpLimits::default())
 }
 
 /// Grant the HTTP provider with the host's limits. `ca_pem` replaces the
 /// bundled HTTPS and WSS trust roots when it is supplied.
+#[cfg(feature = "host")]
 pub fn install_http_with_limits(
     lua: &Lua,
     ctx: &Table,
@@ -356,11 +387,13 @@ pub fn install_http_with_limits(
 }
 
 /// Grant plain and verified TLS outbound TCP connections and plain loopback listeners.
+#[cfg(feature = "host")]
 pub fn install_tcp(lua: &Lua, ctx: &Table) -> mlua::Result<()> {
     ctx.raw_set("tcp", tcp::module(lua, None)?)
 }
 
 /// Grant the TCP provider with the supplied PEM certificates as its TLS trust roots.
+#[cfg(feature = "host")]
 pub fn install_tcp_with_ca(lua: &Lua, ctx: &Table, ca_pem: &[u8]) -> mlua::Result<()> {
     let trust = tcp::custom_ca(ca_pem)?;
     ctx.raw_set("tcp", tcp::module(lua, Some(trust))?)
@@ -374,4 +407,197 @@ pub fn check_file(path: &Path) -> Result<(), String> {
 /// Check a file for a host that supplies the given optional namespaces.
 pub fn check_file_with_namespaces(path: &Path, namespaces: Namespaces) -> Result<(), String> {
     check::check_file(path, namespaces)
+}
+
+/// What a build without an operating system does differently.
+#[cfg(all(test, not(feature = "host")))]
+mod hostless_tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use mlua::{Lua, Table};
+
+    use super::*;
+
+    /// Far below the waits in the scripts, and far above a slow machine's delay.
+    const SOON: Duration = Duration::from_secs(20);
+
+    fn script(lua: &Lua, source: &str) -> Function {
+        load_inline(lua, InlineLanguage::Luau, source).unwrap()
+    }
+
+    fn context() -> (Lua, InterruptHandle, Table) {
+        let lua = Lua::new();
+        let interrupt = InterruptHandle::default();
+        let ctx = standard_context(&lua, interrupt.clone()).unwrap();
+        (lua, interrupt, ctx)
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_time_is_over() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    assert(scope.wait(0.05) >= 0.05)
+end)
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(50) && elapsed < SOON,
+            "{elapsed:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_ends_at_the_deadline_around_it() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+local ok, raised = pcall(task.with_timeout, ctx, 0.05, function()
+    task.scope(ctx, function(scope) scope.wait(600) end)
+end)
+assert(not ok and string.find(tostring(raised), "deadline exceeded", 1, true), tostring(raised))
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(50) && elapsed < SOON,
+            "{elapsed:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_task_is_cancelled() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        let start = Instant::now();
+        script(
+            &lua,
+            r#"
+local ctx = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    local waited = false
+    local waiter = scope.spawn(function()
+        waited = true
+        scope.wait(600)
+        error("the wait went on after the cancellation")
+    end)
+    scope.wait(0.02)
+    assert(waited)
+    waiter.cancel()
+end)
+"#,
+        )
+        .call::<()>(ctx)?;
+        let elapsed = start.elapsed();
+        assert!(elapsed < SOON, "{elapsed:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_from_another_thread_ends_a_wait() {
+        let (lua, interrupt, ctx) = context();
+        let waiting = script(
+            &lua,
+            r#"
+local ctx, ready = ...
+local task = require("@fino/task")
+task.scope(ctx, function(scope)
+    ready()
+    scope.wait(600)
+end)
+"#,
+        );
+        let (ready, started) = std::sync::mpsc::channel();
+        let ready = lua
+            .create_function(move |_, ()| {
+                ready.send(()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let handle = interrupt.clone();
+        let requester = thread::spawn(move || {
+            started.recv().unwrap();
+            // The script sleeps by now. If not, it sees the request before it sleeps.
+            thread::sleep(Duration::from_millis(50));
+            assert!(handle.request());
+        });
+        let start = Instant::now();
+        let error = interrupt
+            .run(|| waiting.call::<()>((ctx, ready)))
+            .unwrap_err();
+        let elapsed = start.elapsed();
+        requester.join().unwrap();
+        assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+        assert!(elapsed < SOON, "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_call_to_a_missing_provider_says_so() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        #[cfg(feature = "files")]
+        ctx.raw_set("fs", disk_filesystem(&lua)?)?;
+        script(
+            &lua,
+            r#"
+local ctx, files = ...
+local process, task = require("@fino/process"), require("@fino/task")
+local watch = require("@fino/fs").watch
+task.scope(ctx, function(scope)
+    local function expect(message: string, call: () -> ())
+        local ok, raised = pcall(call)
+        assert(not ok and string.find(tostring(raised), message, 1, true), tostring(raised))
+    end
+    expect("process provider does not support process.run", function() process.run(ctx, {"ls"}) end)
+    expect("process provider does not support process.run", function() process.shell(ctx, "ls") end)
+    expect("process provider does not support process.spawn", function() process.spawn(ctx, scope, {"ls"}) end)
+    expect("process provider does not support process.pipeline", function() process.pipeline(ctx, scope, {{"ls"}}) end)
+    expect(if files then "file system provider does not support fs.watch" else "does not provide 'fs'", function()
+        watch(ctx, scope, ".")
+    end)
+end)
+"#,
+        )
+        .call::<()>((ctx, cfg!(feature = "files")))
+    }
+
+    #[test]
+    fn a_command_line_is_parsed_without_an_operating_system() -> mlua::Result<()> {
+        let (lua, _, ctx) = context();
+        ctx.raw_set("env", environment(&lua, |_| None)?)?;
+        let io = lua.create_table()?;
+        io.raw_set("write", lua.create_function(|_, _: mlua::Value| Ok(()))?)?;
+        ctx.raw_set("io", io)?;
+        let parse = script(
+            &lua,
+            r#"
+local ctx, argument = ...
+local cli = require("@fino/cli")
+return cli.parse(ctx, {argument}, {name = "tool", arguments = {count = cli.integer({})}}).count
+"#,
+        );
+        assert_eq!(parse.call::<i64>((&ctx, "3"))?, 3);
+        for (argument, status) in [("--help", 0), ("many", 2)] {
+            let error = parse.call::<()>((&ctx, argument)).unwrap_err();
+            let exit = ScriptExit::from_error(&error).expect("an exit");
+            assert_eq!(exit.status(), status, "{error}");
+        }
+        Ok(())
+    }
 }

@@ -40,6 +40,12 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked -p fino --all-targets --features mcp,sqlite -- -D warnings
+      # The library without an operating system. Its tests are here because the
+      # test jobs take longer and share none of this build.
+      - run: cargo clippy --locked -p fino --lib --no-default-features -- -D warnings
+      - run: cargo clippy --locked -p fino --lib --no-default-features --features files -- -D warnings
+      - run: cargo test --locked -p fino --lib --no-default-features
+      - run: cargo test --locked -p fino --lib --no-default-features --features files
 
   docs:
     runs-on: ubuntu-24.04

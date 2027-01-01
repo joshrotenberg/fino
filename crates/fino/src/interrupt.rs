@@ -175,7 +175,7 @@ impl InterruptHandle {
     }
 
     /// What an event loop watches to learn of a request while it sleeps.
-    #[cfg(unix)]
+    #[cfg(all(unix, feature = "host"))]
     pub(crate) fn loop_wake(&self) -> &wake::LoopWake {
         &self.0.loop_wake
     }
@@ -1147,6 +1147,7 @@ mod tests {
     // and the other afterwards, when the alarm already holds the thread's
     // waker.
     #[test]
+    #[cfg(feature = "host")]
     fn an_expired_deadline_ends_an_unbounded_sleep_in_the_event_loop() {
         for loop_first in [true, false] {
             let slept = thread::spawn(move || {
@@ -1187,6 +1188,7 @@ mod tests {
     // readable until the loop drains it, so the sleep ends at once.
     #[cfg(unix)]
     #[test]
+    #[cfg(feature = "host")]
     fn a_request_made_as_the_loop_falls_asleep_ends_the_sleep() {
         const TRIALS: u64 = 2_000;
         let handle = InterruptHandle::default();

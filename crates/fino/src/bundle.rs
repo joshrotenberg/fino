@@ -787,8 +787,11 @@ mod tests {
     }
 
     fn native_supported() -> bool {
+        #[cfg(feature = "host")]
         // SAFETY: this query of the host takes no VM pointers.
-        unsafe { ffi::luau_codegen_supported() != 0 }
+        return unsafe { ffi::luau_codegen_supported() != 0 };
+        #[cfg(not(feature = "host"))]
+        false
     }
 
     #[test]
@@ -831,6 +834,7 @@ mod tests {
         for built in bundles {
             for (opted_in, enabled) in [(true, true), (false, true), (false, false)] {
                 let lua = Lua::new();
+                #[cfg(feature = "host")]
                 lua.enable_jit(enabled);
                 // As in `fino`: a builtin that a script could replace is a
                 // global lookup.
