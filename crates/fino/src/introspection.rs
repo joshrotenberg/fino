@@ -1,4 +1,4 @@
-//! Retain the Luau source that was used to create a function.
+//! Retain the source that was used to create a function.
 use full_moon::{ast::FunctionBody, node::Node, visitors::Visitor};
 use mlua::{Error, Function, IntoLua, Lua, Table, Value};
 
@@ -83,17 +83,60 @@ pub(crate) fn describe(
         }
         _ => return Err(unavailable()),
     };
-    let mut finder = Definition { line, end: None };
-    if let Ok(ast) = full_moon::parse_fallible(&text, full_moon::LuaVersion::luau()).into_result() {
-        finder.visit_ast(&ast);
-    }
+    let end = if label.ends_with(".taro") {
+        form_end(&text, line)
+    } else {
+        let mut finder = Definition { line, end: None };
+        let ast = full_moon::parse_fallible(&text, full_moon::LuaVersion::luau()).into_result();
+        if let Ok(ast) = ast {
+            finder.visit_ast(&ast);
+        }
+        finder.end
+    };
     let source = text
         .lines()
         .skip(line - 1)
-        .take(finder.end.unwrap_or(line) - line + 1)
+        .take(end.unwrap_or(line) - line + 1)
         .collect::<Vec<_>>()
         .join("\n");
     Ok(format!("{location}\n{source}"))
+}
+
+/// The line where the first form on a line of a Taro file ends.
+fn form_end(text: &str, line: usize) -> Option<usize> {
+    let skipped: usize = text
+        .split_inclusive('\n')
+        .take(line - 1)
+        .map(str::len)
+        .sum();
+    let mut current = line;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut in_comment = false;
+    let mut escaped = false;
+    for character in text[skipped..].chars() {
+        if character == '\n' {
+            current += 1;
+            in_comment = false;
+        }
+        match character {
+            _ if in_comment => {}
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ if in_string => {}
+            ';' => in_comment = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(current);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 struct Definition {

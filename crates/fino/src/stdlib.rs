@@ -6,6 +6,14 @@ pub(crate) fn is_standard_path(spec: &str) -> bool {
     spec.starts_with("@fino/") || spec.starts_with("@lune/")
 }
 
+/// The modules that the reference documents for scripts. A Taro file can use
+/// each of them by its name without a `require`.
+pub(crate) const PUBLIC_MODULES: [&str; 25] = [
+    "array", "base64", "cli", "csv", "env", "fs", "gzip", "hash", "host", "http", "io", "json",
+    "jsonrpc", "mcp", "path", "process", "regex", "sqlite", "sse", "task", "tcp", "test", "time",
+    "toml", "yaml",
+];
+
 /// The text of the shipped module that a bundle records under `path`. A bundled
 /// file can have the same name, so compare its text before treating it as shipped.
 pub(crate) fn shipped_source(path: &str) -> Option<&'static str> {
@@ -89,10 +97,17 @@ pub fn use_prebuilt_standard_modules(lua: &mlua::Lua) {
     lua.set_app_data(Prebuilt);
 }
 
+/// Whether `lua` asked for the bytecode that the build compiled.
+pub(crate) fn uses_prebuilt(lua: &mlua::Lua) -> bool {
+    lua.app_data_ref::<Prebuilt>().is_some()
+}
+
 /// The bytecode to load in place of `source`, where `lua` asked for it and
 /// `source` is the text that the build compiled for `module`.
 pub(crate) fn prebuilt(lua: &mlua::Lua, module: Module, source: &str) -> Option<&'static [u8]> {
-    lua.app_data_ref::<Prebuilt>()?;
+    if !uses_prebuilt(lua) {
+        return None;
+    }
     module.bytecode().filter(|_| source == module.source())
 }
 
@@ -115,7 +130,7 @@ pub(crate) fn load_prebuilt<T>(
 }
 
 /// Without the `host` feature Luau has no native code generation to switch.
-fn enable_native_code(lua: &mlua::Lua, enabled: bool) {
+pub(crate) fn enable_native_code(lua: &mlua::Lua, enabled: bool) {
     #[cfg(feature = "host")]
     lua.enable_jit(enabled);
     #[cfg(not(feature = "host"))]

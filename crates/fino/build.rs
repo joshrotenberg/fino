@@ -10,11 +10,16 @@ use sha2::{Digest, Sha256};
 #[path = "src/stdlib/compiler.rs"]
 mod compiler;
 
+#[path = "src/taro/compiler.rs"]
+#[allow(dead_code, reason = "the library reads the maps that this writes")]
+mod taro;
+
 /// Files that a checkout keeps outside this crate.
 struct Outside {
     lock: PathBuf,
     analyzer: PathBuf,
     reference: PathBuf,
+    taro: PathBuf,
 }
 
 impl Outside {
@@ -28,12 +33,14 @@ impl Outside {
                 lock: checkout.join("Cargo.lock"),
                 analyzer: checkout.join("vendor/luau-analysis"),
                 reference: checkout.join("docs/reference"),
+                taro: checkout.join("vendor/taro"),
             }
         } else {
             Self {
                 lock: "Cargo.lock".into(),
                 analyzer: "package/luau-analysis".into(),
                 reference: "package/reference".into(),
+                taro: "package/taro".into(),
             }
         }
     }
@@ -51,6 +58,7 @@ fn main() {
     let lock = fs::read_to_string(&outside.lock).expect("read Cargo.lock");
     build_analyzer(&outside.analyzer, &lock);
     compile_standard_modules();
+    compile_taro_libraries(&outside.taro);
     // The prebuilt runner on disk may be replaced while a builder is running.
     // Check the producing compiler and target before handing bytecode to Luau.
     let mut abi = Sha256::new();
@@ -155,16 +163,9 @@ fn compile_standard_modules() {
         })
         .collect::<Vec<_>>();
     sources.sort();
-    // Luau writes instructions and numbers in the byte order of the machine
-    // that compiles, and reads them in the order of the one that runs. Nothing
-    // else in the format depends on the machine. A target of the other order
-    // gets an empty table and compiles the sources as it runs.
-    let host = if cfg!(target_endian = "big") {
-        "big"
-    } else {
-        "little"
-    };
-    if env::var("CARGO_CFG_TARGET_ENDIAN").as_deref() != Ok(host) {
+    // A target of the other byte order gets an empty table and compiles the
+    // sources as it runs.
+    if !same_byte_order() {
         sources.clear();
     }
     let compiler = compiler::standard_module_compiler();
@@ -183,6 +184,96 @@ fn compile_standard_modules() {
     }
     table.push(']');
     fs::write(out.join("stdlib_bytecode.rs"), table).expect("write the bytecode table");
+}
+
+/// Whether the target reads the bytecode that this machine writes. Luau writes
+/// instructions and numbers in the byte order of the machine that compiles, and
+/// reads them in the order of the one that runs. Nothing else in the format
+/// depends on the machine.
+fn same_byte_order() -> bool {
+    let host = if cfg!(target_endian = "big") {
+        "big"
+    } else {
+        "little"
+    };
+    env::var("CARGO_CFG_TARGET_ENDIAN").as_deref() == Ok(host)
+}
+
+fn compile_luau(source: &[u8]) -> Vec<u8> {
+    let compiler = compiler::standard_module_compiler();
+    compiler.compile(source).expect("compile Luau of Taro")
+}
+
+/// Writes the tables that `src/taro.rs` includes: the modules of the Taro
+/// compiler, and the Luau of each library that fino ships for Taro files.
+fn compile_taro_libraries(vendored: &Path) {
+    println!("cargo::rerun-if-changed={}", vendored.display());
+    println!("cargo::rerun-if-changed=taro");
+    let vendored = vendored.canonicalize().expect("vendored Taro");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let generated = out.join("taro");
+    fs::create_dir_all(&generated).expect("Taro output directory");
+
+    let modules = taro::MODULES.map(|name| {
+        let file = vendored.join("src").join(format!("{name}.luau"));
+        fs::read(file).expect("Taro compiler module")
+    });
+    // As for the standard modules, a target of the other byte order gets the
+    // sources.
+    let (mode, loaded) = if same_byte_order() {
+        let compiled = modules.each_ref().map(|source| compile_luau(source));
+        ("Binary", compiled)
+    } else {
+        ("Text", modules.clone())
+    };
+    let mut table = String::new();
+    for (name, code) in taro::MODULES.iter().zip(loaded) {
+        let file = generated.join(name);
+        fs::write(&file, code).expect("write a Taro compiler module");
+        table.push_str(&format!("        include_bytes!({file:?}),\n"));
+    }
+    fs::write(
+        out.join("taro_compiler.rs"),
+        format!("(ChunkMode::{mode}, [\n{table}    ])"),
+    )
+    .expect("write the table of Taro compiler modules");
+    let compiler = taro::Compiler::new(
+        mlua::Lua::new(),
+        mlua::chunk::ChunkMode::Text,
+        modules.iter().map(Vec::as_slice),
+    )
+    .expect("load the Taro compiler");
+
+    // `script` is fino's own. Taro's needs Lune to start programs.
+    let here = env::current_dir().expect("package directory");
+    let mut table = String::new();
+    for name in ["core", "schema", "script", "task", "test"] {
+        let file = if name == "script" {
+            here.join("taro/script.taro")
+        } else {
+            vendored.join("lib").join(format!("{name}.taro"))
+        };
+        let source = fs::read_to_string(&file).expect("Taro library");
+        let path = format!("@taro/{name}.taro");
+        let library = compiler
+            .compile(&path, &source, &[], |required, _| {
+                Err(format!("a library cannot import the macros of {required}"))
+            })
+            .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let luau = generated.join(format!("{name}.luau"));
+        let map = generated.join(format!("{name}.map"));
+        let bytecode = generated.join(format!("{name}.luauc"));
+        let compiled = same_byte_order().then(|| compile_luau(library.luau.as_bytes()));
+        fs::write(&bytecode, compiled.unwrap_or_default()).expect("write Taro library bytecode");
+        fs::write(&luau, library.luau).expect("write the Luau of a Taro library");
+        fs::write(&map, library.map.to_text()).expect("write the map of a Taro library");
+        table.push_str(&format!(
+            "    Library {{ spec: \"@taro/{name}\", path: {path:?}, source: include_str!({file:?}), \
+             luau: include_str!({luau:?}), map: include_str!({map:?}), bytecode: include_bytes!({bytecode:?}) }},\n"
+        ));
+    }
+    fs::write(out.join("taro_libraries.rs"), format!("[\n{table}]"))
+        .expect("write the table of Taro libraries");
 }
 
 fn build_analyzer(upstream: &Path, lock: &str) {
@@ -213,6 +304,7 @@ fn build_analyzer(upstream: &Path, lock: &str) {
         .include(upstream.join("VM/src"))
         .file("native/frame.cpp")
         .file("native/table.cpp")
+        .file("native/lines.cpp")
         .file(upstream.join("Ast/src/Parser.cpp"));
     let flags =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("native/analysis_flags.h");

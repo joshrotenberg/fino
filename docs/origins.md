@@ -100,6 +100,7 @@ A copy in `vendor/` is updated by hand, so it is the last choice: no crate has t
 | Path | Comes from | Why it is here | Plan |
 | --- | --- | --- | --- |
 | [`vendor/luau-analysis`](../vendor/luau-analysis/README.md) | [Luau 0.748](https://github.com/luau-lang/luau/tree/0.748), with small changes that its README lists | `fino check` runs the type checker in the binary. The crate with the VM does not include it, and both must be the same release. The scheduler and `@fino/json` use the VM headers in it | Stays. Changes together with `luau0-src` |
+| [`vendor/taro`](../vendor/taro/README.md) | [Taro 0.3.0](https://github.com/fino-run/taro/tree/v0.3.0), unedited | Fino compiles `.taro` files when it loads them. Taro is a separate project of Fino's maintainer and is not a crate | Stays. Changes with each Taro release that Fino takes |
 
 ## Rust crates
 

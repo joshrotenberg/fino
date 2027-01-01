@@ -234,7 +234,7 @@ fn is_source_entry(path: &Path) -> bool {
     };
     if !matches!(
         target.extension().and_then(OsStr::to_str),
-        Some("luau" | "lua")
+        Some("luau" | "lua" | "taro")
     ) {
         return false;
     }

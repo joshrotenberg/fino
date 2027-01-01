@@ -136,7 +136,7 @@ PASS limit.test.luau::rejects a word
 
 ## Options, reports and exit status
 
-`fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` file to run just that suite. Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](../../crates/fino/examples/reference-project/tests/lines.test.luau)
+`fino test` discovers `*.test.luau` files recursively from the nearest project manifest, or from the current directory when no manifest exists. The scan skips symlinks and `.git`. Pass a directory to search there or a `.luau` or `.taro` file to run just that suite. [Tests in Taro](taro.md#test) Relative CLI paths resolve from your current directory. With a manifest, the tests themselves run from the project root. Each test file returns a table of named functions. A function receives the standard CLI context, and it passes if it returns without raising an error. Suites get fresh VMs, and cases within a suite share their VM. [Example suite](../../crates/fino/examples/reference-project/tests/lines.test.luau)
 
 <!-- sample: file=order.test.luau -->
 

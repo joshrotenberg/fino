@@ -82,7 +82,7 @@ These parts are Cargo features, chosen at build time.
 | `mcp` | On | The `@fino/mcp` module and the `fino mcp` commands. Pass `--mcp` when you run them. |
 | `lua-conversion` | Off | `fino convert`, which translates [Lua modules](lua-conversion.md). |
 
-Add a feature with `--features lua-conversion`. To leave out SQLite and MCP, use `--no-default-features --features host`. To leave out one of them, name the other one: `--no-default-features --features sqlite`. Without `host` there is only [the Rust library](embedding.md#leave-out-the-operating-system).
+Add a feature with `--features lua-conversion`. To leave out SQLite and MCP, use `--no-default-features --features host`. The published 0.1.0 has no `host` feature, and there `--no-default-features` alone leaves both out. To leave out one of them, name the other one: `--no-default-features --features sqlite`. Without `host` there is only [the Rust library](embedding.md#leave-out-the-operating-system).
 
 ## Platforms
 

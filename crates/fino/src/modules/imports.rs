@@ -142,6 +142,9 @@ impl Finder<'_> {
         {
             return true;
         }
+        if crate::taro::is_library_path(path) {
+            return true;
+        }
         let standard = crate::stdlib::is_standard_path(path);
         if !self.untyped_package {
             return standard;

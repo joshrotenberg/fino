@@ -1,0 +1,60 @@
+; Helpers for scripts. Taro's own @taro/script starts programs through Lune. This one starts them
+; through the script context, so a module can start one only after it was given the context:
+;
+;   (local (ctx argv) ...)
+;   (local {: sh : sh!} ((. (require :@taro/script) :commands) ctx))
+
+(local process (require :@fino/process))
+
+; What sh and sh! take after the program's arguments: the directory to run in, environment
+; variables to set, or false to remove one, text for the program's standard input, the seconds it
+; may take, and the most bytes of output that sh takes.
+(export-type Options
+  {:cwd string? :env (| {[string] (| string false)} nil) :stdin string? :timeout number? :max_output number?})
+
+(export-type Commands {:sh (-> [...any] string) "sh!" (-> [...any] nil)})
+
+; A command line as text, quoting the words that are empty or hold spaces.
+(fn shown [argv: [string]] -> string
+  (local words: [string] [])
+  (each [_ arg (ipairs argv)]
+    (table.insert words (if (or (= arg "") (string.find arg "%s")) (string.format "%q" arg) arg)))
+  (table.concat words " "))
+
+(fn run [ctx: process.Context name: string forward: boolean ...: any] -> string
+  (local given (table.pack ...))
+  (local argv: [string] [])
+  (var options: Options {})
+  (for [i 1 given.n]
+    (local arg (. given i))
+    (if (and (= i given.n) (> i 1) (= (type arg) "table"))
+        (set options (:: arg Options))
+        (= (type arg) "string")
+        (table.insert argv arg)
+        (error (.. name " expects strings, then an optional table of options; got a " (type arg)) 3)))
+  (when (= 0 (# argv))
+    (error (.. name " expects a program to run") 3))
+  (local stream: process.StreamMode (if forward "inherit" "capture"))
+  (local settings: process.RunOptions
+    {:cwd options.cwd :env options.env :input options.stdin :timeout options.timeout
+     :max_output options.max_output :stdout stream :stderr stream})
+  ; An error of its own passes through, so that Ctrl-C and a deadline still end the script.
+  (local result (process.run ctx argv settings))
+  (when (not result.success)
+    (local detail (or (string.match (or result.stderr "") "^%s*(.-)%s*$") ""))
+    (error (.. (shown argv)
+               (if result.signal (.. " was stopped by signal " result.signal) (.. " exited with code " result.status))
+               (if (= detail "") "" (.. ": " detail)))
+           3))
+  (local output (or result.stdout ""))
+  (or (string.match output "^(.-)\r?\n$") output))
+
+(fn commands [ctx: process.Context] -> Commands
+  "Gives sh and sh! for the script with this context.
+sh runs a program with its arguments and gives its output, without a final line break. sh! runs
+it with its output going to the terminal. Both raise an error that holds the exit code if the
+program fails. A table after the arguments sets :cwd, :env, :stdin, :timeout and :max_output."
+  {:sh (fn [...: any] -> string (run ctx "sh" false ...))
+   :sh! (fn [...: any] (run ctx "sh!" true ...) nil)})
+
+{: commands}
