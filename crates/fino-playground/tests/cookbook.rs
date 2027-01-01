@@ -277,6 +277,64 @@ fn check_reports_what_the_command_reports() {
     }
 }
 
+/// The build machine compiles the Taro compiler and its libraries to bytecode.
+/// This runs both on a target with 32 bits, and the line table that fino sets.
+#[test]
+#[ignore = "needs the WebAssembly build and Node"]
+fn taro_files_run_and_check() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        (
+            "shapes.taro",
+            "(local c (require :@taro/core))\n\
+             (export-type Shape {:w number :h number})\n\
+             (fn area [{: w : h}: Shape] -> number (* w h))\n\
+             (fn total [shapes: [Shape]] -> number (c.sum (c.map area shapes)))\n\
+             {: total}\n",
+        ),
+        (
+            "main.luau",
+            "--!strict\nlocal shapes = require('./shapes')\n\
+             local square: shapes.Shape = {w = 3, h = 3}\n\
+             print(shapes.total({square, {w = 0.5, h = 3000000000}}))\n",
+        ),
+        (
+            "fails.taro",
+            "(macro twice [x] `(do ,x ,x))\n(twice (print 1.5))\n\n(error \"no\")\n",
+        ),
+        (
+            "wrong.taro",
+            "(fn double [n: number] -> number\n  (* 2 n))\n(print (double \"x\"))\n",
+        ),
+    ] {
+        fs::write(dir.path().join(name), source).unwrap();
+    }
+    for (args, status, stdout, stderr) in [
+        (&["main.luau"][..], 0, "1500000009\n", ""),
+        (&["check", "main.luau"], 0, "", ""),
+        (&["fails.taro"], 1, "1.5\n1.5\n", "fails.taro:4: no"),
+        (
+            &["check", "wrong.taro"],
+            1,
+            "",
+            "wrong.taro:3:16: TypeError: Expected this to be 'number', but got 'string'",
+        ),
+    ] {
+        let output = Command::new(fino())
+            .args(args)
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        let errors = text(output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {errors}");
+        assert_eq!(text(output.stdout), stdout, "{args:?}");
+        assert!(errors.contains(stderr), "{args:?}: {errors}");
+        assert_eq!(errors.is_empty(), stderr.is_empty(), "{args:?}: {errors}");
+    }
+}
+
 /// Luau integers have 32 bits in mlua on this target. Larger whole numbers
 /// come back as floats and must not lose anything.
 #[test]
