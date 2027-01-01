@@ -15,6 +15,7 @@ local json = require("@fino/json")
 local process = require("@fino/process")
 local samples = require("./doc-samples")
 local task = require("@fino/task")
+local toml = require("@fino/toml")
 local ctx, argv = host.arguments(...)
 
 type Result = {status: number, stdout: string, stderr: string}
@@ -58,7 +59,28 @@ local BUILT = `target/{TARGET}/release`
 local LINK_MAP = `{BUILT}/fino_playground.map`
 local NOTICES = "THIRD-PARTY-NOTICES.txt"
 
+--- Gives the lock file of the crate the version that `fino` has now. A release
+--- changes it, and `--locked` refuses an old one. Nothing else is changed, so
+--- `--locked` still refuses every other difference.
+local function update_own_version()
+    local path = "crates/fino-playground/Cargo.lock"
+    local manifest: any = toml.decode(fs.read(ctx, "crates/fino/Cargo.toml"))
+    local version: string = manifest.package.version
+    local lock = fs.read(ctx, path)
+    local updated, count = string.gsub(lock, '(\nname = "fino"\nversion = )"[^"\n]*"', function(start: string): string
+        return `{start}"{version}"`
+    end)
+    if count ~= 1 then
+        process.exit(ctx, 1, `{path}: expected one package named fino, found {count}`)
+    end
+    if updated ~= lock then
+        fs.write(ctx, path, updated)
+        io.write_line(ctx, `{path}: the version of fino is now {version}`)
+    end
+end
+
 local function build()
+    update_own_version()
     local result = process.run(ctx, {
         "cargo", "rustc", "--locked", "--release", "--manifest-path", "crates/fino-playground/Cargo.toml",
         "--target-dir", "target", "--target", TARGET,
@@ -82,6 +104,7 @@ end
 --- Generates the notices again from the lock file, the link map and the SDK, and
 --- compares them with the text that the site serves.
 local function check_notices()
+    update_own_version()
     local approved, fresh = `{WEB}/{NOTICES}`, `{OUT}/{NOTICES}`
     local generated = process.shell(ctx, [[
         set -e

@@ -50,8 +50,9 @@ jobs:
       - run: cargo build --locked -p fino --bin fino --features mcp,sqlite
       - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
       - run: cargo fmt --manifest-path crates/fino-playground/Cargo.toml -- --check
-      - run: cargo clippy --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target --all-targets -- -D warnings
+      # After a release, this gives the lock file the new version of fino. It comes first.
       - run: fino scripts/playground.luau build
+      - run: cargo clippy --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target --all-targets -- -D warnings
       - run: fino scripts/playground.luau notices
       - run: cargo test --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target -- --include-ignored --nocapture
       - run: fino scripts/playground.luau samples
