@@ -1,0 +1,17 @@
+{
+  "tag": "v0.3.0",
+  "commit": "ee757e08dd8705e80d0df4e7c11d5effecb32044",
+  "files": {
+    "LICENSE": "61115517cbb679e70cbecbb46c1ab95b8adb8acb04945cc723dc2c5b7d6c0146",
+    "lib/core.taro": "93ab7d963a52410169e41a919a2a875a030e82b1a308e9801ca8b210061f931f",
+    "lib/schema.taro": "13b77e91e8c9ba8932b63278ba8dccc9188330ed57b1b9767b40d7e4e83306d2",
+    "lib/task.taro": "50f1e9542166464682e7d100516ed24c190ea37214848f96e7c5ed4431cf81ab",
+    "lib/test.taro": "8e4422359c9582d82f02cec809d29d4d1410a3088c9d32e9fd48955520dbc97b",
+    "src/macros.luau": "4b8478f031354e972137f4d2f1c3f32f77a8532bb342a09c7de8b1871072b567",
+    "src/reader.luau": "6dce67decd042d9f5673d29c084bdabbcf08ed02bd9eea4179c6c317b30fcba1",
+    "src/signatures.luau": "4640c02fe0a1b5c1ee58a9e6782caf3302ed727579d1a836d86d72055f4ec783",
+    "src/tags.luau": "0e3fc24d9a6ad1b5234781998a922623598e015fbbf2fcc707782eb22a781a19",
+    "src/taro.luau": "3f1aac654c0d2a927d4a7f0b9a8eb51b5e11c3eb7e679860451c53dcfa3c2bae",
+    "src/types.luau": "e9045ef9507fc33ea0c2cac36461b4e695e4dfa77733b692160189e92de539a1"
+  }
+}

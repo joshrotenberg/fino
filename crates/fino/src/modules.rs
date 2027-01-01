@@ -267,7 +267,9 @@ impl ModuleSource {
     /// The line of the Taro file for each line of [`Self::luau`]. Empty when the
     /// lines are the same.
     pub fn taro_lines(&self) -> Vec<i32> {
-        self.taro.as_ref().map_or_else(Vec::new, taro::Compiled::lines)
+        self.taro
+            .as_ref()
+            .map_or_else(Vec::new, taro::Compiled::lines)
     }
 
     pub fn is_script(&self) -> bool {
@@ -627,16 +629,34 @@ pub(crate) fn takes_arguments(path: &Path) -> bool {
         .is_some_and(|extension| extension == "luau" || extension == "taro")
 }
 
+fn is_taro(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "taro")
+}
+
 /// What the file at `path` exports after it ran as a script. The last form of
 /// a Taro file is its value, and in a script that is seldom meant as exports.
 /// Only a table with a `main` function counts.
-pub(crate) fn exports_of_run(path: &Path, value: Value) -> Value {
-    let taro = path.extension().is_some_and(|extension| extension == "taro");
-    let has_main = |exports: &Table| matches!(exports.raw_get("main"), Ok(Value::Function(_)));
-    if taro && !value.as_table().is_some_and(has_main) {
-        return Value::Nil;
+pub(crate) fn exports_of_run(path: &Path, mut values: MultiValue) -> mlua::Result<Value> {
+    if is_taro(path) {
+        let value = values.pop_front().unwrap_or(Value::Nil);
+        let has_main = |exports: &Table| matches!(exports.raw_get("main"), Ok(Value::Function(_)));
+        return Ok(match value.as_table().is_some_and(has_main) {
+            true => value,
+            false => Value::Nil,
+        });
     }
-    value
+    single_export(path, values)
+}
+
+fn single_export(path: &Path, mut values: MultiValue) -> mlua::Result<Value> {
+    if values.len() > 1 {
+        return Err(Error::runtime(format!(
+            "{}: module must return a single export",
+            path.display()
+        )));
+    }
+    Ok(values.pop_front().unwrap_or(Value::Nil))
 }
 
 /// Load an entry file. With `run_args`, the runner is about to run this file:
@@ -684,11 +704,7 @@ pub(crate) fn prepare_entry(
     } else {
         run_args = None;
     }
-    let is_run = run_args.is_some();
-    let mut value = eval_module(lua, &id, &files, entry_source, run_args)?;
-    if is_run {
-        value = exports_of_run(id.as_ref(), value);
-    }
+    let value = eval_module(lua, &id, &files, entry_source, run_args)?;
     Ok(PreparedEntry::Export { value, luau })
 }
 
@@ -747,17 +763,10 @@ fn eval_module(
                 .flatten();
             source.function(lua, id, files)?
         };
-        let mut values: MultiValue = match run_args {
-            Some(args) => crate::call(lua, &function, args)?,
-            None => function.call(())?,
-        };
-        if values.len() > 1 {
-            return Err(Error::runtime(format!(
-                "{}: module must return a single export",
-                path.display()
-            )));
+        match run_args {
+            Some(args) => exports_of_run(path, crate::call(lua, &function, args)?)?,
+            None => single_export(path, function.call(())?)?,
         }
-        values.pop_front().unwrap_or(Value::Nil)
     };
     if !is_run {
         cache

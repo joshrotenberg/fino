@@ -8,10 +8,7 @@ use std::{
     process::ExitCode,
 };
 
-use fino::{
-    InterruptHandle, Interrupted,
-    mlua,
-};
+use fino::{InterruptHandle, Interrupted, mlua};
 use serde::Serialize;
 
 use super::{cli_input, cli_repl, project};
@@ -232,7 +229,8 @@ fn discover(path: &Path, interrupt: &InterruptHandle) -> mlua::Result<Vec<PathBu
     let error = |error: io::Error| mlua::Error::runtime(format!("{}: {error}", path.display()));
     let path = path.canonicalize().map_err(error)?;
     let kind = path.metadata().map_err(error)?;
-    if kind.is_file() && path
+    if kind.is_file()
+        && path
             .extension()
             .is_some_and(|ext| ext == "luau" || ext == "taro")
     {

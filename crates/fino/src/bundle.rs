@@ -23,7 +23,8 @@ const MAGIC: &[u8; 8] = b"FINOAPP\x01";
 // Records, environments and cache references all belong to the VM's garbage
 // collector. A failed initializer remains retryable and nil is cacheable.
 const LOADER: &str = r#"
-local pack, concat, pcall, error, tostring = table.pack, table.concat, pcall, error, tostring
+local pack, unpack, concat = table.pack, table.unpack, table.concat
+local pcall, error, tostring = pcall, error, tostring
 local stack = {}
 local function loadModule(module)
     if module.loaded then return module.value end
@@ -59,8 +60,7 @@ local function runEntry(module, ...)
     stack[1], module.loading = module.name, 1
     local results = pack(chunk(...))
     stack[1], module.loading = nil, nil
-    if results.n > 1 then error(module.name .. ": module must return a single export", 2) end
-    return results[1]
+    return unpack(results, 1, results.n)
 end
 
 local function makeRequire(imports)
@@ -623,7 +623,7 @@ fn load_parsed(
         let value = match run_args {
             Some(mut args) if luau => {
                 args.push_front(Value::Table(records[0].clone()));
-                modules::exports_of_run(path, crate::call(lua, &run_entry, args)?)
+                modules::exports_of_run(path, crate::call(lua, &run_entry, args)?)?
             }
             _ => load_module.call(&records[0])?,
         };
@@ -871,9 +871,17 @@ mod tests {
                 (&bytecode[..], ChunkMode::Binary),
             ]
             .map(|(content, mode)| {
-                load_module_chunk(&lua, content, mode, "@module.luau", &environment, shipped, &[])?
-                    .call::<Function>(())?
-                    .call::<bool>(())
+                load_module_chunk(
+                    &lua,
+                    content,
+                    mode,
+                    "@module.luau",
+                    &environment,
+                    shipped,
+                    &[],
+                )?
+                .call::<Function>(())?
+                .call::<bool>(())
             });
             let source = source?;
             assert_eq!(source, bytecode?, "{text}");

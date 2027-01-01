@@ -138,7 +138,10 @@ impl Map {
     }
 
     /// The marks as text, one line for each generated line.
-    #[allow(dead_code, reason = "the build script writes the maps of the libraries")]
+    #[allow(
+        dead_code,
+        reason = "the build script writes the maps of the libraries"
+    )]
     pub fn to_text(&self) -> String {
         let line = |marks: &Vec<Mark>| {
             let marks = marks

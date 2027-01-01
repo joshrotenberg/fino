@@ -212,7 +212,12 @@ fn located(path: &Path, name: &str, source: &str, message: &str) -> Option<Strin
     let (column, rest) = rest.split_once(": ")?;
     let line = line.parse::<usize>().ok()?.checked_sub(1)?;
     let offset = line_starts(source).get(line)? + column.parse::<usize>().ok()?.checked_sub(1)?;
-    let end = offset + source.get(offset..)?.chars().next().map_or(0, char::len_utf8);
+    let end = offset
+        + source
+            .get(offset..)?
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8);
     modules::source_diagnostic(path, source, offset..end, rest)
 }
 

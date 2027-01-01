@@ -10,6 +10,7 @@ local host = require("@fino/host")
 local json = require("@fino/json")
 local paths = require("@fino/path")
 local process = require("@fino/process")
+local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
 
 local REPOSITORY = "https://github.com/fino-run/taro"
@@ -45,16 +46,22 @@ local function git(args: {string}): string
     return (string.gsub(result.stdout or "", "%s+$", ""))
 end
 
-fs.temp_dir(ctx, function(directory)
-    local checkout = paths.join(ctx, directory, "taro")
+task.scope(ctx, function(scope)
+    local checkout = paths.join(ctx, fs.temp_dir(ctx, scope), "taro")
     git({"clone", "--quiet", "--depth", "1", "--branch", tag, REPOSITORY, checkout})
-    local files: {[string]: string} = {}
-    for _, name in FILES do
+    local lines: {string} = {}
+    for index, name in FILES do
         local text = fs.read(ctx, paths.join(ctx, checkout, name))
         fs.write(ctx, `{DIRECTORY}/{name}`, text)
-        files[name] = hash.sha256(text)
+        table.insert(lines, `    {json.encode(name)}: "{hash.sha256(text)}"{if index < #FILES then "," else ""}`)
     end
-    local release = {tag = tag, commit = git({"-C", checkout, "rev-parse", "HEAD"}), files = files}
-    fs.write(ctx, `{DIRECTORY}/release.json`, json.encode(release) .. "\n")
+    local commit = git({"-C", checkout, "rev-parse", "HEAD"})
+    table.insert(lines, 1, "{")
+    table.insert(lines, 2, `  "tag": {json.encode(tag)},`)
+    table.insert(lines, 3, `  "commit": "{commit}",`)
+    table.insert(lines, 4, '  "files": {')
+    table.insert(lines, "  }")
+    table.insert(lines, "}\n")
+    fs.write(ctx, `{DIRECTORY}/release.json`, table.concat(lines, "\n"))
 end)
 print(`{DIRECTORY} holds Taro {tag}`)
