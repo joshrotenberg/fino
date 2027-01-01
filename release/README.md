@@ -3,12 +3,13 @@
 Two tools make a release. [release-plz](https://release-plz.dev) decides the version and makes the tag. [cargo-dist](https://axodotdev.github.io/cargo-dist/) makes the GitHub release.
 
 1. Every push to `main` runs [release-plz.yml](../.github/workflows/release-plz.yml). It opens or updates one draft pull request with the label `release`. That sets the next version and puts a heading for it above the entries under `Unreleased` in the changelog. Write the entries by hand, in the pull request of each change. A change only in `vendor`, `docs`, `release` or `.github` opens no release on its own. It goes out with the next one.
-2. Mark that pull request ready. This starts [release-build.yml](../.github/workflows/release-build.yml) on it, which builds, tests and packs the two crates and both archives in about 30 minutes. Merge only when it passes: a version on crates.io cannot be replaced.
+2. Mark that pull request ready. This starts [release-build.yml](../.github/workflows/release-build.yml) on it, which builds, tests and packs the two crates and both archives in about 30 minutes. Squash and merge when it passes: a version on crates.io cannot be replaced. If `main` moves first, release-plz updates the pull request and the build starts again. Wait for that one. The `release` job stops before it publishes when the merged files differ from the ones that were built.
 3. Merging the pull request is the release. release-plz recognizes it by its branch, whose name starts with `release-plz-`. Do not use that prefix for other work. release-plz publishes `fino-convert` and `fino` to crates.io, creates the tag `v<version>` and makes a draft GitHub release with the text from [release-plz.toml](../release-plz.toml).
 4. The tag starts [release.yml](../.github/workflows/release.yml), which cargo-dist generates from [dist-workspace.toml](../dist-workspace.toml). It runs `release-build.yml` again on the tagged commit, makes the install script and `sha256.sum`, uploads them with the archives to the draft and publishes it.
 
 | Problem | What to do |
 | --- | --- |
+| The `release` job stopped because the merged source was not built | Nothing is published. Push a branch at the merge commit, run `gh workflow run release-build.yml --ref <branch>`, and run the job again when that passes. |
 | The `release` job failed before `fino` was on crates.io | Run it again. It skips `fino-convert` if that is already published. |
 | The `release` job failed after `fino` was on crates.io, and the tag is missing | Running it again does not help. Once no `release` job is running, create the tag on the merge commit with your own account: `git tag v<version> <commit>` and `git push origin v<version>`. Then create the draft as in the next row. |
 | The draft is missing | `gh release create v<version> --draft --verify-tag --title "Fino <version>" --notes "<text>"`, with the text from `release-plz.toml` |

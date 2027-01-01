@@ -18,6 +18,10 @@ jobs:
     if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     steps:
       # GitHub starts no workflow for a tag or a pull request made with
       # GITHUB_TOKEN, so every write uses COMMITTER_TOKEN.
@@ -25,6 +29,11 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.COMMITTER_TOKEN }}
+      # `main` can move between the build of the release pull request and its merge.
+      - name: Check that release-build.yml passed on exactly this source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: release/check-source.sh
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
         with:

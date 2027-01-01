@@ -1,4 +1,6 @@
 name: Release build
+# release-plz.yml looks for a successful run under the first of these names.
+run-name: Release build${{ inputs.notices == 'draft' && ' with draft notices' || '' }}
 
 # Builds, tests and packs the release archives, and publishes nothing itself.
 # It runs on the release pull request once that is marked ready, because its
