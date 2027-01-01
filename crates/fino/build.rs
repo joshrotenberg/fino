@@ -10,10 +10,46 @@ use sha2::{Digest, Sha256};
 #[path = "src/stdlib/compiler.rs"]
 mod compiler;
 
+/// Files that a checkout keeps outside this crate.
+struct Outside {
+    lock: PathBuf,
+    analyzer: PathBuf,
+    reference: PathBuf,
+}
+
+impl Outside {
+    /// The links in `package` put these files into the crate that Cargo
+    /// publishes. A checkout uses the originals, because Git on Windows can
+    /// write a link as a text file.
+    fn find() -> Self {
+        let checkout = Path::new("../..");
+        if checkout.join("vendor/luau-analysis").is_dir() {
+            Self {
+                lock: checkout.join("Cargo.lock"),
+                analyzer: checkout.join("vendor/luau-analysis"),
+                reference: checkout.join("docs/reference"),
+            }
+        } else {
+            Self {
+                lock: "Cargo.lock".into(),
+                analyzer: "package/luau-analysis".into(),
+                reference: "package/reference".into(),
+            }
+        }
+    }
+}
+
 fn main() {
+    let outside = Outside::find();
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=../../Cargo.lock");
-    build_analyzer();
+    println!("cargo::rerun-if-changed={}", outside.lock.display());
+    // `src/cli_doc.rs` includes the pages, with a path that starts at `src`.
+    println!(
+        "cargo::rustc-env=FINO_REFERENCE=../{}",
+        outside.reference.display()
+    );
+    let lock = fs::read_to_string(&outside.lock).expect("read Cargo.lock");
+    build_analyzer(&outside.analyzer, &lock);
     compile_standard_modules();
     // The prebuilt runner on disk may be replaced while a builder is running.
     // Check the producing compiler and target before handing bytecode to Luau.
@@ -21,7 +57,7 @@ fn main() {
     abi.update(b"Fino Luau bytecode ABI v1\0");
     abi.update(env::var("TARGET").unwrap().as_bytes());
     abi.update(b"\0");
-    abi.update(include_bytes!("../../Cargo.lock"));
+    abi.update(lock.as_bytes());
     println!("cargo::rustc-env=FINO_BYTECODE_ABI={:x}", abi.finalize());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
         && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
@@ -149,8 +185,8 @@ fn compile_standard_modules() {
     fs::write(out.join("stdlib_bytecode.rs"), table).expect("write the bytecode table");
 }
 
-fn build_analyzer() {
-    let luau_versions = include_str!("../../Cargo.lock")
+fn build_analyzer(upstream: &Path, lock: &str) {
+    let luau_versions = lock
         .split("[[package]]")
         .filter(|package| package.lines().any(|line| line == "name = \"luau0-src\""))
         .map(|package| package.lines().find(|line| line.starts_with("version = ")));
@@ -158,7 +194,6 @@ fn build_analyzer() {
         luau_versions.eq([Some("version = \"0.24.1+luau748\"")]),
         "update vendor/luau-analysis to match luau0-src in Cargo.lock"
     );
-    let upstream = Path::new("../../vendor/luau-analysis");
     println!("cargo::rerun-if-changed={}", upstream.display());
     println!("cargo::rerun-if-changed=native");
     let mut build = cc::Build::new();

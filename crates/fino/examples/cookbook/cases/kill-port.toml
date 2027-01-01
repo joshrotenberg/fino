@@ -12,7 +12,7 @@ kill = "echo called >&2; exit 1"
 
 [[case]]
 name = "signals each process once"
-args = ["--signal", "TERM", "8080"]
+args = ["8080", "--signal", "TERM"]
 stdout = """
 nginx: worker (process 20) listens on port 8080
 nginx (process 21) listens on port 8080
@@ -50,7 +50,7 @@ stubs = { lsof = 'printf "p411\ncnode\n"', kill = 'echo "not permitted" >&2; exi
 name = "signal without a name"
 args = ["--signal", "3000"]
 status = 2
-stderr = "NAME must be a signal such as TERM or KILL\n"
+stderr = "kill-port: --signal: expected a signal such as TERM or KILL, got '3000'\nusage: kill-port [OPTIONS] PORT\ntry 'kill-port --help'\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }
 
 [[case]]
@@ -63,5 +63,5 @@ stubs = { lsof = "exit 1", kill = "echo called > signals" }
 [[case]]
 name = "usage"
 status = 2
-stderr = "usage: kill-port.luau [--signal NAME] PORT\n"
+stderr = "kill-port: PORT is required\nusage: kill-port [OPTIONS] PORT\ntry 'kill-port --help'\n"
 stubs = { lsof = "exit 1", kill = "echo called > signals" }

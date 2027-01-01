@@ -6,13 +6,18 @@
 -- Exits with 1 when git keeps a branch that should be deleted.
 -- Usage: fino merged-branches.luau [--delete] [BASE]
 -- Replaces: `git branch --merged main | grep -vE '^[*+]|main' | xargs git branch -d` (shell)
+local cli = require("@fino/cli")
 local host = require("@fino/host")
 local io = require("@fino/io")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local delete = argv[1] == "--delete"
-local base = argv[if delete then 2 else 1] or "main"
+local args = cli.parse(ctx, argv, {
+    name = "merged-branches",
+    arguments = {base = cli.string({default = "main", help = "The branch they are merged into"})},
+    options = {delete = cli.flag({help = "Delete the branches, not only list them"})},
+})
+local delete, base = args.delete, args.base
 
 local function git(...: string): string
     local command = {"git", ...}

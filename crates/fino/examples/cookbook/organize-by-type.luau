@@ -6,6 +6,7 @@
 -- Nothing is moved without --write, and no file is ever overwritten.
 -- Usage: fino organize-by-type.luau [--write] DIRECTORY
 -- Replaces: `for f in *.*; do [ -f "$f" ] && mkdir -p "${f##*.}" && mv -n "$f" "${f##*.}/"; done` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -13,14 +14,12 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local write = argv[1] == "--write"
-if write then
-    table.remove(argv, 1)
-end
-if #argv ~= 1 then
-    process.exit(ctx, 2, "usage: organize-by-type.luau [--write] DIRECTORY")
-end
-local directory = argv[1]
+local args = cli.parse(ctx, argv, {
+    name = "organize-by-type",
+    arguments = {directory = cli.string({help = "Where the files are"})},
+    options = {write = cli.flag({help = "Move the files, not only show the plan"})},
+})
+local write, directory = args.write, args.directory
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.
 local function isGit(directory: string, levels: number): boolean
     local ok, head = pcall(fs.metadata, ctx, path.join(ctx, directory, "HEAD"))

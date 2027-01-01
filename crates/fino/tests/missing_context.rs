@@ -37,6 +37,10 @@ fn a_call_without_the_context_names_the_function_at_the_callers_line() {
             "entry.luau:2: io.write_line: the first argument has no 'io'. Pass the script context (ctx). If you did, this host does not provide 'io'.",
         ),
         (
+            r#"require("@fino/cli").parse({"--help"}, {name = "t"})"#,
+            "entry.luau:2: cli.parse: the first argument has no 'env'. Pass the script context (ctx). If you did, this host does not provide 'env'.",
+        ),
+        (
             r#"local ctx: any = ...; for _ in require("@fino/fs").walk({fs = ctx.fs}, ".") do end"#,
             "entry.luau:2: fs.walk: the first argument has no 'path'. Pass the script context (ctx). If you did, this host does not provide 'path'.",
         ),

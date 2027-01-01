@@ -4,6 +4,7 @@
 -- `.git` and bare repositories are skipped.
 -- Usage: fino old-files.luau [--delete] DIRECTORY DAYS
 -- Replaces: `find DIRECTORY -type f -mtime +29 -delete` for 30 days, because find rounds down to whole days (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local host = require("@fino/host")
 local io = require("@fino/io")
@@ -11,14 +12,17 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
-local delete = argv[1] == "--delete"
-if #argv ~= (if delete then 3 else 2) then
-    process.exit(ctx, 2, "usage: old-files.luau [--delete] DIRECTORY DAYS")
-end
-local root, days = argv[#argv - 1], tonumber(argv[#argv]) or -1
--- The comparison is written so that "nan" fails it too.
-if not (days >= 0) then
-    process.exit(ctx, 2, `DAYS must be a number from 0, not "{argv[#argv]}"`)
+local args = cli.parse(ctx, argv, {
+    name = "old-files",
+    arguments = {
+        directory = cli.string({help = "Where to look"}),
+        days = cli.number({help = "Age in days, from 0"}),
+    },
+    options = {delete = cli.flag({help = "Delete the files, not only list them"})},
+})
+local delete, root, days = args.delete, args.directory, args.days
+if days < 0 then
+    process.exit(ctx, 2, `DAYS must be a number from 0, not {days}`)
 end
 
 -- True where Git keeps its data: in this directory, or in one of the LEVELS directories above it.

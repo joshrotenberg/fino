@@ -4,11 +4,15 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ## Unreleased
 
+### Added
+
+- `@fino/cli` reads the arguments, options and subcommands of a script. A table describes them, and `cli.parse` returns a typed table, prints the help and reports a wrong command line with status 2. `fino check` knows the type of each value and reports a mistake in the description. [Parse options](docs/guide/arguments.md#parse-options)
+
 ### Changed
 
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
 
-## 0.1.0
+## 0.1.0 - 2027-01-01
 
 The first release, a preview of the Luau runtime and project automation. The changes marked breaking are for those who built Fino from an earlier checkout. [Release scope](https://github.com/joshrotenberg/fino/issues/137)
 

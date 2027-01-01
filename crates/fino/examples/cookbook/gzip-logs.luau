@@ -8,6 +8,7 @@
 -- Exits with 1 when a log cannot be compressed, and 2 for wrong usage.
 -- Usage: fino gzip-logs.luau [--write] DIRECTORY
 -- Replaces: `gzip logs/*.log && gzip -t logs/*.gz` (shell)
+local cli = require("@fino/cli")
 local fs = require("@fino/fs")
 local gzip = require("@fino/gzip")
 local host = require("@fino/host")
@@ -16,8 +17,13 @@ local path = require("@fino/path")
 local process = require("@fino/process")
 local task = require("@fino/task")
 local ctx, argv = host.arguments(...)
-local write = argv[1] == "--write"
-local directory = argv[if write then 2 else 1] or process.exit(ctx, 2, "usage: gzip-logs.luau [--write] DIRECTORY")
+
+local args = cli.parse(ctx, argv, {
+    name = "gzip-logs",
+    arguments = {directory = cli.string({help = "Where the .log files are"})},
+    options = {write = cli.flag({help = "Compress the logs, not only list them"})},
+})
+local write, directory = args.write, args.directory
 
 -- gzip.compress takes 4 MiB at a time. Compressed parts in a row are one valid .gz file.
 local PART = 4 * 1024 * 1024
