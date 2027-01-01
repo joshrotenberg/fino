@@ -151,7 +151,7 @@ local function trials(page: string): {Trial}
             or not string.find(before .. block.body, "require(", 1, true) then
             continue
         end
-        local arguments = options.args or string.match(block.lead, "%(run with the arguments `([^`]+)`%)") or ""
+        local arguments = options.args or string.match(block.lead, "%(run with the arguments `([^`]+)`[;)]") or ""
         local args: {string} = {}
         for word in string.gmatch(arguments, "%S+") do
             table.insert(args, word)
@@ -161,7 +161,7 @@ local function trials(page: string): {Trial}
                 page = page, line = block.first, body = block.body, before = before, after = after,
                 path = options.name or "sample.luau", args = json.array(args), files = table.clone(files),
             },
-            status = tonumber(options.fails or string.match(block.lead, "%(ends with exit status (%d+)%)")) or 0,
+            status = tonumber(options.fails or string.match(block.lead, "ends with exit status (%d+)%)")) or 0,
         }
         for next_index = index + 1, #blocks do
             local shown = blocks[next_index]
