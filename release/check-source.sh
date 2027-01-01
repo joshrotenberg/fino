@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
-# Stop a release whose files are not the ones that release-build.yml tested.
-# release-plz.yml runs this on the pushed commit, before anything is published.
-# A commit that does not come from a release pull request passes: release-plz
-# publishes nothing for it. It is in shell because that job has no `fino` to run.
+# Allow a release only when release-build.yml passed on exactly its files.
+# release-plz.yml runs this on the pushed commit, before anything is published,
+# and goes on only when it sets the output `release`. It is in shell because
+# that job has no `fino` to run.
 set -euo pipefail
 
 repo=repos/$GITHUB_REPOSITORY
 commit=$(git rev-parse HEAD)
-
-built() {
-  local runs
-  runs=$(gh api "$repo/actions/workflows/release-build.yml/runs?head_sha=$1&status=success" \
-    --jq '[.workflow_runs[] | select(.display_title == "Release build")] | length')
-  test "$runs" -gt 0
-}
+tree=$(git rev-parse "$commit^{tree}")
 
 # The same test that release-plz uses to recognize its pull request.
 pull=$(gh api "$repo/commits/$commit/pulls" \
@@ -23,15 +17,21 @@ if test -z "$pull"; then
   exit 0
 fi
 read -r number head <<< "$pull"
+echo "merged: commit $commit, tree $tree"
 
-git fetch --quiet origin "refs/pull/$number/head"
-echo "pull request $number: commit $head, tree $(git rev-parse "$head^{tree}")"
-echo "merged:          commit $commit, tree $(git rev-parse "$commit^{tree}")"
-if built "$commit"; then
-  echo "release-build.yml passed on the merged commit"
-elif test "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "$commit^{tree}")" && built "$head"; then
-  echo "release-build.yml passed on the same files in the pull request"
-else
-  echo "::error::release-build.yml has not passed on these files. Nothing was published. See release/README.md."
-  exit 1
-fi
+# A run on a pull request tests its head merged into the base branch. The name
+# of the run has that commit. The second case is a run on the merged commit.
+for sha in "$head" "$commit"; do
+  tested=$(gh api "$repo/actions/workflows/release-build.yml/runs?head_sha=$sha&status=success" \
+    --jq '.workflow_runs[].display_title | capture("^Release build of (?<sha>[0-9a-f]{40})$").sha')
+  for built in $tested; do
+    built_tree=$(gh api "$repo/git/commits/$built" --jq .tree.sha)
+    echo "built:  commit $built, tree $built_tree"
+    if test "$built_tree" = "$tree"; then
+      echo "release=true" >> "$GITHUB_OUTPUT"
+      exit 0
+    fi
+  done
+done
+echo "::error::release-build.yml has not passed on the files that pull request $number merged. Nothing was published. See release/README.md."
+exit 1

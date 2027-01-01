@@ -31,11 +31,13 @@ jobs:
           token: ${{ secrets.COMMITTER_TOKEN }}
       # `main` can move between the build of the release pull request and its merge.
       - name: Check that release-build.yml passed on exactly this source
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: release/check-source.sh
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        if: steps.source.outputs.release == 'true'
         with:
           command: release
         env:
