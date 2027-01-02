@@ -4,6 +4,8 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ## Unreleased
 
+## 0.2.0 - 2027-01-02
+
 ### Added
 
 - `@fino/cli` reads the arguments, options and subcommands of a script. A table describes them, and `cli.parse` returns a typed table, prints the help and reports a wrong command line with status 2. `fino check` knows the type of each value and reports a mistake in the description. [Parse options](docs/guide/arguments.md#parse-options)
