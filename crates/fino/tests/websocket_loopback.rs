@@ -25,11 +25,14 @@ use tokio_tungstenite::{
     },
 };
 
+#[path = "support/refused.rs"]
+mod refused;
 #[path = "websocket_loopback/wss.rs"]
 mod wss;
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
 fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
         String::from_utf8_lossy(stdout)
@@ -223,9 +226,7 @@ end)
         let status = run.call::<String>((&ctx, close_explicitly));
         let (address, worker) = peer.borrow_mut().take().unwrap();
         worker.join().unwrap();
-        let error =
-            std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+        refused::assert_refused(&address);
         if close_explicitly {
             let error = status.unwrap_err();
             assert_eq!(error.downcast_ref::<HttpError>().unwrap().kind, "closed");

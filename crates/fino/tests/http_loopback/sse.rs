@@ -149,7 +149,7 @@ fn cli_checks_and_runs_the_split_sse_fixture() -> io::Result<()> {
     let closed = worker.join();
     assert!(output.status.success(), "{output:?}");
     closed.unwrap()?;
-    assert_eq!(output.stdout, TRANSCRIPT.as_bytes());
+    assert_eq!(lf(&output.stdout), TRANSCRIPT.as_bytes());
     Ok(())
 }
 

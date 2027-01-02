@@ -148,7 +148,7 @@ fn cli_uses_shared_tls_trust_and_validates_the_wss_hostname() -> std::io::Result
             );
         } else {
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(output.stdout, format!("{ECHO}\n").into_bytes());
+            assert_eq!(lf(&output.stdout), format!("{ECHO}\n").into_bytes());
         }
         observed.unwrap();
     }

@@ -16,9 +16,12 @@ use fino::{
 
 #[path = "support/loopback.rs"]
 mod loopback;
+#[path = "support/refused.rs"]
+mod refused;
 
-/// Luau's native print and the piped REPL write through text-mode stdout,
-/// which ends lines with CRLF on Windows (#213). Compare against LF there.
+/// `print` in a file run writes CRLF on Windows, like Luau's native print
+/// (#213). Compare against LF there. `-i` and `-e` runs write LF everywhere,
+/// so compare their output exactly.
 fn lf(stdout: &[u8]) -> Vec<u8> {
     if cfg!(windows) {
         String::from_utf8_lossy(stdout)
@@ -169,8 +172,7 @@ end)
     assert_eq!(run.call::<String>(ctx)?, "cancelled");
     let (address, peer) = observed.borrow_mut().take().unwrap();
     peer.join().unwrap()?;
-    let error = TcpStream::connect_timeout(&address, Duration::from_secs(1)).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
+    refused::assert_refused(&address);
     Ok(())
 }
 
