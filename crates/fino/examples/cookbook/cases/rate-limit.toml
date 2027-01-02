@@ -58,3 +58,10 @@ name = "rate that is too small"
 args = ["1e-309", "echo"]
 status = 2
 stderr = "usage: rate-limit.luau N COMMAND [ARG ...] < items.txt\n"
+
+[[case]]
+name = "command that does not exist"
+args = ["10", "no-such-command"]
+stdin = "x\n"
+status = 1
+stderr = "cannot run no-such-command\n"

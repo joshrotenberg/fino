@@ -41,3 +41,9 @@ name = "status of the last attempt"
 args = ["1", "0", "sh", "-c", "exit 7"]
 status = 7
 stderr = "sh failed 1 times, last with status 7\n"
+
+[[case]]
+name = "command that does not exist"
+args = ["2", "0", "no-such-command"]
+status = 2
+stderr = "cannot run no-such-command\n"

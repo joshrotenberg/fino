@@ -50,8 +50,7 @@ stderr = "DEPTH must be a whole number from 1, not \"two\"\n"
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stdout = "nowhere\n"
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "too many arguments"

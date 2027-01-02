@@ -169,5 +169,5 @@ stdout = "no merged branches to delete\n"
 name = "unknown base"
 setup = [["git", "init", "--quiet"]]
 args = ["trunk"]
-status = 1
-stderr_contains = "trunk"
+status = 2
+stderr = "git rev-parse --symbolic-full-name trunk failed: fatal: ambiguous argument 'trunk': unknown revision or path not in the working tree.\n"

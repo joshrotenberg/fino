@@ -41,8 +41,8 @@ stderr = "acme/tool has no release, or you cannot see it\n"
 name = "rate limit"
 args = ["--base-url", "{http}", "acme/tool"]
 http = [{ path = "/repos/acme/tool/releases/latest", status = 403, body = '{"message":"API rate limit exceeded"}' }]
-status = 1
-stderr_contains = 'GitHub returned 403 for acme/tool: {"message":"API rate limit exceeded"}'
+status = 2
+stderr = "GitHub returned 403 for acme/tool: {\"message\":\"API rate limit exceeded\"}\n"
 
 [[case]]
 name = "repository without an owner"
@@ -59,3 +59,17 @@ name = "release without a date"
 args = ["--base-url", "{http}", "acme/tool"]
 http = [{ path = "/repos/acme/tool/releases/latest", body = '{"tag_name":"v1","published_at":null,"assets":[]}' }]
 stdout = "v1 no date\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["--base-url", "notaurl", "a/b"]
+status = 2
+stderr = "GET notaurl/repos/a/b/releases/latest: @fino/http: invalid: invalid format\n"
+
+[[case]]
+name = "body that is not JSON"
+args = ["acme/tool", "--base-url", "{http}"]
+env = { GITHUB_TOKEN = "" }
+status = 2
+stderr = "GET {http}/repos/acme/tool/releases/latest: json.decode: EOF while parsing an object at line 1 column 1\n"
+http = [{ path = "/repos/acme/tool/releases/latest", body = "{" }]

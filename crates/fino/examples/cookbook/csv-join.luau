@@ -2,6 +2,7 @@
 -- fino: script
 -- Join two CSV files on a key column that both have.
 -- Rows without a partner in the other file are left out. The counts for LEFT go to stderr.
+-- Exits with 1 when a file cannot be read or joined, and 2 for wrong usage.
 -- Usage: fino csv-join.luau LEFT RIGHT KEY
 -- Replaces: `join -t, -1 2 -2 1 <(tail -n +2 orders.csv | sort -t, -k2,2) <(tail -n +2 customers.csv | sort -t, -k1,1)` (Bash)
 local csv = require("@fino/csv")
@@ -15,17 +16,19 @@ if #argv ~= 3 then process.exit(ctx, 2, "usage: csv-join.luau LEFT RIGHT KEY") e
 local leftFile, rightFile, key = argv[1], argv[2], argv[3]
 
 local function load(file: string): ({string}, {{string}}, number)
-    local ok, rows = pcall(csv.decode, fs.read(ctx, file))
+    local read, text = pcall(fs.read, ctx, file)
+    if not read then process.exit(ctx, 1, `cannot read {file}`) end
+    local ok, rows = pcall(csv.decode, text)
     if not ok then
-        error(`{file}: {rows}`, 0)
+        process.exit(ctx, 1, `{file}: {string.match(tostring(rows), "[^\n]+")}`)
     end
-    local header = table.remove(rows, 1) or error(`{file}: no header row`, 0)
+    local header = table.remove(rows, 1) or process.exit(ctx, 1, `{file}: no header row`)
     for index, row in rows do
         if #row ~= #header then
-            error(`{file}: row {index + 1} has {#row} fields, the header has {#header}`, 0)
+            process.exit(ctx, 1, `{file}: row {index + 1} has {#row} fields, the header has {#header}`)
         end
     end
-    return header, rows, table.find(header, key) or error(`{file}: no column named {key}`, 0)
+    return header, rows, table.find(header, key) or process.exit(ctx, 1, `{file}: no column named {key}`)
 end
 local leftHeader, leftRows, leftKey = load(leftFile)
 local rightHeader, rightRows, rightKey = load(rightFile)
@@ -35,7 +38,7 @@ table.remove(rightHeader, rightKey)
 for _, column in rightHeader do
     local name = if table.find(leftHeader, column) then `{column}_right` else column
     if table.find(header, name) then
-        error(`the result would have the column "{name}" twice: rename one of them`, 0)
+        process.exit(ctx, 1, `the result would have the column "{name}" twice: rename one of them`)
     end
     table.insert(header, name)
 end

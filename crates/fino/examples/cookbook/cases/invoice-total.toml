@@ -39,28 +39,28 @@ name = "price that is not a number"
 args = ["invoice.csv", "19"]
 files = { "invoice.csv" = "item,quantity,price\ntea,1,2\nmug,1,4 EUR\n" }
 status = 1
-stderr_contains = 'invoice.csv: row 3: price must be a number with at most 2 decimals, got "4 EUR"'
+stderr = "invoice.csv: row 3: price must be a number with at most 2 decimals, got \"4 EUR\"\n"
 
 [[case]]
 name = "fraction of a cent"
 args = ["invoice.csv", "19"]
 files = { "invoice.csv" = "item,quantity,price\ntea,1,2.005\n" }
 status = 1
-stderr_contains = "row 2: price must be a number with at most 2 decimals"
+stderr = "invoice.csv: row 2: price must be a number with at most 2 decimals, got \"2.005\"\n"
 
 [[case]]
 name = "amount that is too large"
 args = ["invoice.csv", "19"]
 files = { "invoice.csv" = "item,quantity,price\ntea,9999999999,9999999999\n" }
 status = 1
-stderr_contains = "the amounts are too large to add exactly"
+stderr = "the amounts are too large to add exactly\n"
 
 [[case]]
 name = "missing column"
 args = ["invoice.csv", "19"]
 files = { "invoice.csv" = "item,price\ntea,2\n" }
 status = 1
-stderr_contains = "the first row must be item,quantity,price"
+stderr = "invoice.csv: the first row must be item,quantity,price\n"
 
 [[case]]
 name = "usage"
@@ -73,3 +73,9 @@ name = "tax that is not a number"
 args = ["invoice.csv", "19%"]
 status = 2
 stderr = "TAX_PERCENT must be a number with at most 3 decimals, got \"19%\"\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv", "19"]
+status = 1
+stderr = "cannot read gone.csv\n"

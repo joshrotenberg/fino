@@ -23,4 +23,4 @@ stdout = ".txt          1 files        5 bytes\n"
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"

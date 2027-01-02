@@ -2,6 +2,7 @@
 -- fino: script
 -- List the date, file and title of Markdown posts from their front matter, newest first.
 -- A file without front matter, such as a README, is named on stderr and left out.
+-- Exits with 1 when there are no posts or one cannot be read as a post, and 2 for wrong usage.
 -- Usage: fino front-matter.luau DIRECTORY
 -- Replaces: `grep -m1 -H '^date:' posts/*.md | sort -t: -k3 -r`, and again for the titles (shell)
 local fs = require("@fino/fs")
@@ -16,7 +17,11 @@ local directory = argv[1]
 type Post = {date: string, path: string, title: string}
 
 local posts: {Post} = {}
-for _, path in fs.glob(ctx, directory, "**/*.md") do
+local there, info = pcall(fs.metadata, ctx, directory .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {directory}`) end
+local listed, files = pcall(fs.glob, ctx, directory, "**/*.md")
+if not listed then process.exit(ctx, 1, `{string.match(tostring(files), "[^\n]+")}`) end
+for _, path in files do
     local lines = fs.read_lines(ctx, path)
     local last = 2
     while lines[last] ~= nil and not string.match(lines[last], "^%-%-%-%s*$") do
@@ -31,20 +36,20 @@ for _, path in fs.glob(ctx, directory, "**/*.md") do
     if not ok then
         local line, problem = string.match(tostring(fields), "line (%d+), column %d+: ([^\n]+)")
         -- The YAML starts on the second line of the file.
-        error(`{path}:{(tonumber(line) or 0) + 1}: {problem or fields}`, 0)
+        process.exit(ctx, 1, `{path}:{(tonumber(line) or 0) + 1}: {problem or fields}`)
     end
     local post: {[string]: unknown} = if type(fields) == "table" then fields :: any else {}
     local title, date = post.title, post.date
     -- An unquoted title such as 1984 is a number in YAML.
     if type(title) ~= "string" and type(title) ~= "number" then
-        error(`{path}: the front matter needs a title`, 0)
+        process.exit(ctx, 1, `{path}: the front matter needs a title`)
     elseif type(date) ~= "string" or not string.match(date, "^%d%d%d%d%-%d%d%-%d%d") then
-        error(`{path}: the front matter needs a date such as 2026-01-02`, 0)
+        process.exit(ctx, 1, `{path}: the front matter needs a date such as 2026-01-02`)
     end
     table.insert(posts, {date = string.sub(date :: string, 1, 10), path = path, title = tostring(title)})
 end
 if #posts == 0 then
-    error(`{directory}: no .md files with front matter`, 0)
+    process.exit(ctx, 1, `{directory}: no .md files with front matter`)
 end
 
 table.sort(posts, function(a: Post, b: Post)

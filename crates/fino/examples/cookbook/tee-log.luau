@@ -4,7 +4,7 @@
 -- The log is written when the command ends or on Ctrl-C, not while it runs.
 -- It cannot pass standard input on and stops when that is not empty. Fino cannot tell a terminal from a pipe,
 -- so on a terminal add `< /dev/null`.
--- Exits with the status of the command, and 2 for wrong usage.
+-- Exits with the status of the command, and 2 for wrong usage or a LOG_FILE that cannot be written.
 -- Usage: fino tee-log.luau LOG_FILE COMMAND [ARG ...] < /dev/null
 -- Replaces: `set -o pipefail; make 2>&1 | tee build.log` (Bash)
 local fs = require("@fino/fs")
@@ -25,7 +25,7 @@ if not ended or first ~= nil then
 end
 
 -- Find out now that the log cannot be written, and not after a long run.
-fs.write(ctx, logFile, "")
+if not pcall(fs.write, ctx, logFile, "") then process.exit(ctx, 2, `cannot write {logFile}`) end
 
 local output: {string} = {}
 local status = 0

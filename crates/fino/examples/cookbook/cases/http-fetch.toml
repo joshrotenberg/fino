@@ -20,22 +20,35 @@ name = "absent field"
 args = ["{http}/doc.json", "name"]
 http = [{ path = "/doc.json", body = "{}" }]
 status = 1
-stderr_contains = 'the response has no field "name"'
+stderr = "the response has no field \"name\"\n"
 
 [[case]]
 name = "error status"
 args = ["{http}/doc.json", "name"]
 http = [{ path = "/doc.json", status = 404, body = "{}" }]
 status = 1
-stderr_contains = "returned 404"
+stderr = "GET {http}/doc.json returned 404\n"
 
 [[case]]
 name = "nothing listening"
 args = ["http://127.0.0.1:{closed_port}/", "name"]
 status = 1
-stderr_contains = "refused"
+stderr_contains = "GET http://127.0.0.1:{closed_port}/: @fino/http: connect: "
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: http-fetch.luau URL FIELD\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl", "name"]
+status = 2
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "body that is not JSON"
+args = ["{http}/item", "name"]
+status = 1
+stderr = "GET {http}/item: json.decode: EOF while parsing an object at line 1 column 1\n"
+http = [{ path = "/item", body = "{" }]

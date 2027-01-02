@@ -2,7 +2,7 @@
 -- fino: script
 -- Print the next semantic version, from the Conventional Commits since the last vX.Y.Z tag.
 -- A breaking change raises the major version, feat the minor version and any other commit the patch.
--- Exits with 1 when there are no commits since that tag.
+-- Exits with 1 when there are no commits since that tag, and 2 when Git fails.
 -- Usage: fino next-version.luau
 -- Replaces: `git describe --tags --abbrev=0 | awk -F. '{print $1 "." $2 "." $3 + 1}'` (shell)
 local host = require("@fino/host")
@@ -14,7 +14,7 @@ local function git(...: string): string
     -- 16 MiB is the most that Fino captures. The default of 1 MiB is too small for a large repository.
     local result = process.run(ctx, {"git", ...}, {max_output = 16 * 1024 * 1024})
     if not result.success then
-        error(`git {(...)} failed: {result.stderr}`, 0)
+        process.exit(ctx, 2, `git {(...)} failed: {string.match(result.stderr or "", "[^\n]*")}`)
     end
     return result.stdout or ""
 end

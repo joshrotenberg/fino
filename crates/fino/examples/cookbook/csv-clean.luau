@@ -2,6 +2,7 @@
 -- fino: script
 -- Trim the cells of a CSV file and drop blank and repeated rows.
 -- The first copy of a repeated row stays. The clean file goes to stdout and the counts to stderr.
+-- Exits with 1 when FILE cannot be read or has a bad row, and 2 for wrong usage.
 -- Usage: fino csv-clean.luau FILE > clean.csv
 -- Replaces: `sed 's/^ *//; s/ *$//; s/ *, */,/g; /^,*$/d' contacts.csv | awk '!seen[$0]++'` for a file without quoted cells (shell)
 local array = require("@fino/array")
@@ -22,7 +23,11 @@ end
 local kept: {{string}} = {}
 local seen: {[string]: boolean} = {}
 local blank, repeated = 0, 0
-for index, cells in csv.decode(fs.read(ctx, file)) do
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+local parsed, records = pcall(csv.decode, text)
+if not parsed then process.exit(ctx, 1, `{file}: {string.match(tostring(records), "[^\n]+")}`) end
+for index, cells in records do
     local row = array.map(trim, cells)
     -- Encoded text tells {"a,b"} from {"a", "b"}, which a plain join does not.
     local identity = csv.encode({row})
@@ -31,7 +36,7 @@ for index, cells in csv.decode(fs.read(ctx, file)) do
     elseif seen[identity] then
         repeated += 1
     elseif #kept > 0 and #row ~= #kept[1] then
-        error(`{file}: row {index} has {#row} fields, the first row has {#kept[1]}`, 0)
+        process.exit(ctx, 1, `{file}: row {index} has {#row} fields, the first row has {#kept[1]}`)
     else
         seen[identity] = true
         table.insert(kept, row)

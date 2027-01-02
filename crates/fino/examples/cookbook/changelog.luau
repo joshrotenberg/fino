@@ -2,6 +2,7 @@
 -- fino: script
 -- Write a Markdown changelog of the commits since the last tag, grouped by Conventional Commits type.
 -- Without a tag it covers all commits.
+-- Exits with 1 when Git fails, such as for a SINCE that does not exist.
 -- Usage: fino changelog.luau [SINCE]
 -- Replaces: `git log --format='- %s (%h)' "$(git describe --tags --abbrev=0)..HEAD" | sort` (shell)
 local host = require("@fino/host")
@@ -13,7 +14,7 @@ local function git(...: string): string
     -- 16 MiB is the most that Fino captures. The default of 1 MiB is too small for a large repository.
     local result = process.run(ctx, {"git", ...}, {max_output = 16 * 1024 * 1024})
     if not result.success then
-        error(`git {(...)} failed: {result.stderr}`, 0)
+        process.exit(ctx, 1, `git {(...)} failed: {string.match(result.stderr or "", "[^\n]*")}`)
     end
     return result.stdout or ""
 end

@@ -1,7 +1,8 @@
 --!strict
 -- fino: script
 -- Request several URLs at once and print the status and the time of each.
--- Exits with 1 when one does not answer with a 2xx status in time, and 2 for wrong usage.
+-- Exits with 1 when one does not answer with a 2xx status in time, and 2 for wrong usage, such as a
+-- malformed URL.
 -- Usage: fino health-check.luau [--timeout SECONDS] URL [URL ...]
 -- Replaces: `for u in URL ...; do curl -so /dev/null -m 5 -w '%{http_code} %{time_total} %{url}\n' "$u"; done` (shell)
 local cli = require("@fino/cli")
@@ -52,6 +53,11 @@ task.scope(ctx, function(scope)
     end
 end)
 
+for index, url in urls do
+    if string.find(results[index] or "", "http: invalid:", 1, true) then
+        process.exit(ctx, 2, `{url}: {results[index]}`)
+    end
+end
 for index, url in urls do
     io.write_line(ctx, `{url}  {results[index] or `no answer in {timeout} s`}`)
 end

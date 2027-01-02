@@ -17,21 +17,21 @@ name = "column that no item has"
 args = ["items.json", "name", "prize"]
 files = { "items.json" = '[{"name":"tea","price":4.5}]' }
 status = 1
-stderr_contains = "items.json: no item has the key prize"
+stderr = "items.json: no item has the key prize\n"
 
 [[case]]
 name = "nested value"
 args = ["items.json", "tags"]
 files = { "items.json" = '[{"tags":"a"},{"tags":["a","b"]}]' }
 status = 1
-stderr_contains = "items.json: item 2: tags is a list or object"
+stderr = "items.json: item 2: tags is a list or object and does not fit in a cell\n"
 
 [[case]]
 name = "object instead of an array"
 args = ["items.json", "name"]
 files = { "items.json" = '{"name":"tea"}' }
 status = 1
-stderr_contains = "items.json: the document must be a JSON array"
+stderr = "items.json: the document must be a JSON array\n"
 
 [[case]]
 name = "byte order mark"
@@ -44,3 +44,9 @@ name = "usage"
 args = ["items.json"]
 status = 2
 stderr = "usage: json-to-csv.luau FILE COLUMN [COLUMN ...]\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.json", "a"]
+status = 1
+stderr = "cannot read gone.json\n"

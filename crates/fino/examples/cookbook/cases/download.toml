@@ -57,15 +57,15 @@ stderr = "out.txt was not written: expected SHA-256 bfb4de38d9bd561fde702e0a07cf
 name = "error status"
 args = ["{http}/a.txt", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
 http = [{ path = "/a.txt", status = 404 }]
-status = 1
-stderr_contains = "/a.txt returned 404"
+status = 2
+stderr = "GET {http}/a.txt returned 404\n"
 
 [[case]]
 name = "redirect loop"
 args = ["{http}/a", "out.txt", "bfb4de38d9bd561fde702e0a07cf2a877dca750435a89feb499c3f3d5f782aa7"]
 http = [{ path = "/a", status = 301, headers = { location = "{http}/a" } }]
-status = 1
-stderr_contains = "more than 5 redirects"
+status = 2
+stderr = "more than 5 redirects\n"
 
 [[case]]
 name = "digest that is cut off"
@@ -78,3 +78,16 @@ name = "usage"
 args = ["{http}/a.txt", "out.txt"]
 status = 2
 stderr = "usage: download.luau URL FILE SHA256\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl", "f", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+status = 2
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "destination in a directory that is not there"
+args = ["{http}/tool", "nowhere/tool", "7c9bbe5ec9b3fb774e8fa0f54247e93c34ddf8e5d16fe3073420de0ae81a262d"]
+status = 2
+stderr = "cannot write nowhere/tool\n"
+http = [{ path = "/tool", body = "tool" }]

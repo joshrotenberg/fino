@@ -68,7 +68,7 @@ response = "not found\n"
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "goes on after a request it cannot answer"

@@ -3,7 +3,8 @@
 -- Run a command and stop it, with the processes it started, when it takes more than SECONDS.
 -- When the command ends in time, a process that it left in the background goes on.
 -- The command gets empty standard input.
--- Exits with 124 at the limit, 2 for wrong usage and otherwise with the status of the command.
+-- Exits with 124 at the limit, 2 for wrong usage or a command that cannot be run, and otherwise with
+-- the status of the command.
 -- Usage: fino with-timeout.luau SECONDS COMMAND [ARG ...]
 -- Replaces: `timeout -s KILL 30 make test` (shell with GNU coreutils)
 local host = require("@fino/host")
@@ -27,6 +28,9 @@ if not ok then
     -- The kind of failure is only in the text of the error.
     if string.find(tostring(result), "process.run: timeout:", 1, true) then
         process.exit(ctx, 124, `{command[1]} was stopped after {seconds} s`)
+    end
+    if string.find(tostring(result), "process.run: spawn:", 1, true) then
+        process.exit(ctx, 2, `cannot run {command[1]}`)
     end
     error(result, 0)
 elseif not result.success then

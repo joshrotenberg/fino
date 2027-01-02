@@ -31,8 +31,8 @@ stderr = "sh failed with status 2, see build.log\n"
 [[case]]
 name = "log in a directory that does not exist"
 args = ["logs/build.log", "touch", "ran"]
-status = 1
-stderr_contains = "logs/build.log"
+status = 2
+stderr = "cannot write logs/build.log\n"
 
 [[case]]
 name = "no command"

@@ -29,7 +29,7 @@ stdout = "[]\n"
 name = "page that fails"
 args = ["{http}/items"]
 status = 1
-stderr_contains = "/items?page=2 returned 500"
+stderr = "GET {http}/items?page=2 returned 500\n"
 [[case.http]]
 path = "/items"
 headers = { link = '<{http}/items?page=2>; rel="next"' }
@@ -43,7 +43,7 @@ name = "object instead of an array"
 args = ["{http}/items"]
 http = [{ path = "/items", body = '{"message":"hi"}' }]
 status = 1
-stderr_contains = "/items is not a JSON array"
+stderr = "{http}/items is not a JSON array\n"
 
 [[case]]
 name = "no URL"
@@ -66,3 +66,23 @@ body = "[2]"
 path = "/items?page=3"
 headers = { link = '<?page=4>; rel="nextish"' }
 body = "[3]"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl"]
+status = 2
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "Link that is not an HTTP URL"
+args = ["{http}/items"]
+status = 1
+stderr = "GET ftp://host/next: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+http = [{ path = "/items", headers = { link = '<ftp://host/next>; rel="next"' }, body = "[]" }]
+
+[[case]]
+name = "page that is not JSON"
+args = ["{http}/items"]
+status = 1
+stderr = "{http}/items: json.decode: EOF while parsing an object at line 1 column 1\n"
+http = [{ path = "/items", body = "{" }]

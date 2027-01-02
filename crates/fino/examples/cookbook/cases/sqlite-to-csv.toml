@@ -28,7 +28,7 @@ args = ["app.db", "files"]
 files = { "sql/1.sql" = "CREATE TABLE files (body BLOB);\nINSERT INTO files VALUES (x'00ff');\n" }
 setup = [["{fino}", "{cookbook}/sqlite-migrate.luau", "app.db", "sql"]]
 status = 1
-stderr_contains = "row 1, column body: binary data does not fit in CSV"
+stderr = "row 1, column body: binary data does not fit in CSV\n"
 
 [[case]]
 name = "unknown table"
@@ -36,7 +36,7 @@ args = ["shop.db", "orders"]
 files = { "items.csv" = "name\ntea\n" }
 setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
 status = 1
-stderr_contains = "no such table: orders"
+stderr = "no such table: orders\n"
 
 [[case]]
 name = "no table"

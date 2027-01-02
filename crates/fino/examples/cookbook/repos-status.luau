@@ -2,7 +2,7 @@
 -- fino: script
 -- Show the branch, changed files and unpushed commits of each repository in a directory.
 -- It does not fetch, so "behind" is as old as the last fetch.
--- Exits with 1 when there is no repository or one is damaged.
+-- Exits with 1 when there is no repository or one is damaged, and 2 when DIRECTORY cannot be listed.
 -- Usage: fino repos-status.luau [DIRECTORY]
 -- Replaces: `for d in ~/src/*/; do echo "$d"; git -C "$d" status -sb; done` (shell)
 local fs = require("@fino/fs")
@@ -14,7 +14,9 @@ local ctx, argv = host.arguments(...)
 
 local directory = argv[1] or "."
 local count, broken = 0, 0
-for _, entry in fs.list(ctx, directory) do
+local listed, entries = pcall(fs.list, ctx, directory)
+if not listed then process.exit(ctx, 2, `cannot list {directory}`) end
+for _, entry in entries do
     local repository = path.join(ctx, directory, entry.name)
     -- .git is a file in a linked worktree, so test only that it exists.
     if entry.kind ~= "directory" or fs.metadata(ctx, path.join(ctx, repository, ".git")) == nil then

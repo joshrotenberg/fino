@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Run a command until it succeeds, waiting twice as long after each failure.
--- Exits with the last status of the command, and 2 for wrong usage.
+-- Exits with the last status of the command, and 2 for wrong usage or a command that cannot be run.
 -- Usage: fino retry.luau ATTEMPTS FIRST_DELAY_SECONDS COMMAND [ARG ...]
 -- Replaces: `for i in 1 2 4 8; do make deploy && break; sleep $i; done` (shell)
 local host = require("@fino/host")
@@ -20,7 +20,10 @@ if #command == 0 then process.exit(ctx, 2, usage) end
 
 task.scope(ctx, function(scope)
     for attempt = 1, attempts do
-        local result = process.run(ctx, command, {stdout = "inherit", stderr = "inherit"})
+        local ran, result = pcall(function() return process.run(ctx, command, {stdout = "inherit", stderr = "inherit"}) end)
+        if not ran then
+            process.exit(ctx, 2, `cannot run {command[1]}`)
+        end
         if result.success then
             return
         elseif attempt == attempts then

@@ -3,6 +3,7 @@
 -- Rebuild the table of contents between two markers in a Markdown file.
 -- The markers are the lines <!-- toc --> and <!-- /toc --> or <!-- tocstop -->. Headings start with #.
 -- Anchors follow GitHub, but Fino lowercases only A to Z, so the anchor of "Über" differs.
+-- Exits with 1 when FILE cannot be read or lacks the two lines, and 2 for wrong usage.
 -- Usage: fino markdown-toc.luau FILE
 -- Replaces: `npx markdown-toc -i README.md` (Node.js)
 local fs = require("@fino/fs")
@@ -24,11 +25,15 @@ local function anchor(title: string): string
     used[unique] = 0
     return unique
 end
-for number, raw in string.split(fs.read(ctx, file), "\n") do
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+for number, raw in string.split(text, "\n") do
     local line = string.gsub(raw, "\r$", "")
     if place == "inside" and line ~= "<!-- /toc -->" and line ~= "<!-- tocstop -->" then
         local item = string.match(line, "^%s*$") or string.match(line, "^%s*[-*+] ") or string.match(line, "^%s*%d+[.)] ")
-        assert(item, `{file} needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: {line}`)
+        if not item then
+            process.exit(ctx, 1, `{file} needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: {line}`)
+        end
         continue
     end
     place = if place == "inside" then "after" else place
@@ -46,7 +51,7 @@ for number, raw in string.split(fs.read(ctx, file), "\n") do
     local marks, heading = string.match(line, "^(#+)%s+(.-)%s*$")
     if fence == nil and marks ~= nil and heading ~= nil then
         if utf8.len(heading) == nil then
-            error(`{file}:{number}: the heading is not UTF-8`, 0)
+            process.exit(ctx, 1, `{file}:{number}: the heading is not UTF-8`)
         end
         -- Drop closing marks and images, and keep only the text of links.
         local title = string.gsub(string.gsub(heading, "%s+#+$", ""), "!%[[^%]]*%]%([^)]*%)%s*", "")
@@ -57,7 +62,7 @@ for number, raw in string.split(fs.read(ctx, file), "\n") do
         end
     end
 end
-assert(place == "after", `{file} needs the lines <!-- toc --> and <!-- /toc -->`)
+if place ~= "after" then process.exit(ctx, 1, `{file} needs the lines <!-- toc --> and <!-- /toc -->`) end
 table.move(out, first, #out, first + #links)
 fs.write(ctx, file, table.concat(table.move(links, 1, #links, first, out), "\n"))
 io.write_line(ctx, `{file}: {#links} headings`)

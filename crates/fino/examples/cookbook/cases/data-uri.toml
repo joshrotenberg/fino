@@ -23,9 +23,16 @@ stderr = "notes.txt has no known image extension, such as .png or .svg\n"
 name = "missing file"
 args = ["logo.png"]
 status = 1
-stderr_contains = "logo.png"
+stderr = "cannot read logo.png\n"
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: data-uri.luau IMAGE\n"
+
+[[case]]
+name = "image over 3 MiB"
+args = ["big.png"]
+files = { "big.png" = { repeat = "0123456789abcdef", times = 196609 } }
+status = 1
+stderr = "big.png is over 3 MiB\n"

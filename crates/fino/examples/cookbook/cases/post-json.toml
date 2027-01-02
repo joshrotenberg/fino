@@ -28,7 +28,7 @@ env = { API_TOKEN = "old" }
 stdin = "{}"
 http = [{ path = "/items", method = "POST", status = 401, body = '{"error":"token expired"}' }]
 status = 1
-stderr_contains = '/items returned 401: {"error":"token expired"}'
+stderr = "POST {http}/items returned 401: {\"error\":\"token expired\"}\n"
 
 [[case]]
 name = "stdin that is not JSON"
@@ -36,7 +36,7 @@ args = ["{http}/items"]
 env = { API_TOKEN = "s3cret" }
 stdin = "{name: tea}"
 status = 1
-stderr_contains = "cannot read stdin as JSON: json.decode: key must be a string at line 1 column 2"
+stderr = "cannot read stdin as JSON: json.decode: key must be a string at line 1 column 2\n"
 
 [[case]]
 name = "no token"
@@ -44,3 +44,11 @@ args = ["{http}/items"]
 stdin = "{}"
 status = 2
 stderr = "set API_TOKEN to the bearer token\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl"]
+stdin = "{}"
+env = { API_TOKEN = "t" }
+status = 2
+stderr = "POST notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"

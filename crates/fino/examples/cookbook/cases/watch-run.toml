@@ -32,3 +32,10 @@ name = "no command"
 args = ["notes.md"]
 status = 2
 stderr = "usage: watch-run.luau FILE COMMAND [ARG ...]\n"
+
+[[case]]
+name = "command that does not exist"
+args = ["a.txt", "no-such-command"]
+files = { "a.txt" = "" }
+status = 1
+stderr = "cannot run no-such-command\n"

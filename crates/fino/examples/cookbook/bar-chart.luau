@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Draw a text bar chart from name,value lines on standard input.
+-- Exits with 1 for a line that cannot be drawn, and 2 for wrong usage.
 -- Usage: du -sk * | awk '{print $2 "," $1}' | fino bar-chart.luau [WIDTH]
 -- Replaces: `awk -F, '{printf "%-12s ", $1; for (i = 0; i < $2; i++) printf "#"; print ""}'` (shell)
 local host = require("@fino/host")
@@ -26,9 +27,10 @@ for line in function() return io.read_line(ctx) end do
     local name, text = string.match(line, "^%s*(.-)%s*,%s*([^,%s]+)%s*$")
     local value = tonumber(text or "")
     if name == nil or text == nil or value == nil then
-        error(`line {number}: expected name,value and got "{line}"`)
+        process.exit(ctx, 1, `line {number}: expected name,value and got "{line}"`)
+        return -- so that the checker knows that the values below are not nil
     elseif not (value >= 0 and value < math.huge) then
-        error(`line {number}: a bar cannot show {text}`)
+        process.exit(ctx, 1, `line {number}: a bar cannot show {text}`)
     end
     table.insert(bars, {name = name, value = value, text = text})
     largest = math.max(largest, value)

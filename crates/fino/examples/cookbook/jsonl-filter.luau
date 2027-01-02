@@ -3,6 +3,7 @@
 -- Keep the JSON Lines records on stdin where a field has a value.
 -- VALUE is compared with the text of a string, or with the JSON form of a number, true, false or null.
 -- A byte order mark is dropped. An integer above 2^53 stops the script, because it cannot be decoded exactly.
+-- Exits with 1 for a line that is not a JSON object, and 2 for wrong usage.
 -- Usage: fino jsonl-filter.luau FIELD VALUE < events.jsonl
 -- Replaces: `jq -c 'select(.level == "error")' events.jsonl` (shell)
 local host = require("@fino/host")
@@ -27,9 +28,9 @@ for line in function() return io.read_line(ctx) end do
     end
     local ok, record = pcall(json.decode, line)
     if not ok then
-        error(`line {number}: {string.match(tostring(record), "[^\n]+")}`, 0)
+        process.exit(ctx, 1, `line {number}: {string.match(tostring(record), "[^\n]+")}`)
     elseif type(record) ~= "table" or json.is_array(record) then
-        error(`line {number}: expected a JSON object`, 0)
+        process.exit(ctx, 1, `line {number}: expected a JSON object`)
     end
     local value = (record :: {[string]: unknown})[field]
     if value == nil or type(value) == "table" then

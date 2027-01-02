@@ -45,8 +45,8 @@ stderr = "2 differences\n"
 [[case]]
 name = "missing directory"
 args = [".", "nowhere"]
-status = 1
-stderr_contains = "nowhere"
+status = 2
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "usage"

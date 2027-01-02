@@ -32,7 +32,7 @@ name = "not a log"
 args = ["notes.txt"]
 files = { "notes.txt" = "hello\n" }
 status = 1
-stderr_contains = "notes.txt: no line has a level"
+stderr = "notes.txt: no line has a level\n"
 
 [[case]]
 name = "too many arguments"
@@ -44,3 +44,9 @@ stderr = "usage: log-levels.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: log-levels.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.log"]
+status = 1
+stderr = "cannot read gone.log\n"

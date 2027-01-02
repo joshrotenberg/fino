@@ -33,14 +33,14 @@ name = "row with too many cells"
 args = ["prices.csv"]
 files = { "prices.csv" = "a,b\n1,2\n1,2,3\n" }
 status = 1
-stderr_contains = "prices.csv: row 3 has 3 fields, the header has 2"
+stderr = "prices.csv: row 3 has 3 fields, the header has 2\n"
 
 [[case]]
 name = "empty file"
 args = ["prices.csv"]
 files = { "prices.csv" = "" }
 status = 1
-stderr_contains = "prices.csv has no header row"
+stderr = "prices.csv has no header row\n"
 
 [[case]]
 name = "usage"
@@ -52,3 +52,9 @@ name = "other line breaks in a cell"
 args = ["prices.csv"]
 files = { "prices.csv" = "a,b\n\"1\r2\",\"3\r\n4\"\n" }
 stdout = "| a      | b      |\n| ------ | ------ |\n| 1<br>2 | 3<br>4 |\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv"]
+status = 1
+stderr = "cannot read gone.csv\n"

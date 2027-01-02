@@ -17,7 +17,7 @@ stdout = '''
 [[case]]
 name = "outside a repository"
 status = 1
-stderr_contains = "git log failed: fatal: not a git repository"
+stderr = "git log failed: fatal: not a git repository (or any of the parent directories): .git\n"
 
 [[case]]
 name = "count of zero"

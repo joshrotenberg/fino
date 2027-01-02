@@ -2,7 +2,8 @@
 -- fino: script
 -- Check that a TOML, YAML or JSON file has the keys it needs with the right types, and list every problem.
 -- TYPE is string, number, integer, boolean, array or table. Write a nested key as server.port.
--- Exits with 1 when a check fails or the file has a syntax error, and 2 for wrong usage.
+-- Exits with 1 when a check fails or the file has a syntax error, and 2 for wrong usage or a file
+-- that cannot be read.
 -- Usage: fino config-validate.luau FILE KEY:TYPE [KEY:TYPE ...]
 -- Replaces: a script with `tomllib` and a row of `isinstance` checks (Python)
 local fs = require("@fino/fs")
@@ -22,8 +23,10 @@ local decoders: {[string]: (string) -> unknown} = {
     toml = toml.decode, json = json.decode, yaml = yaml.decode, yml = yaml.decode,
 }
 local decode = decoders[string.match(file, "%.(%w+)$") or ""] or process.exit(ctx, 2, `{file}: expected a .toml, .yaml, .yml or .json file`)
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 2, `cannot read {file}`) end
 -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
-local ok, document = pcall(decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
+local ok, document = pcall(decode, (string.gsub(text, "^\xEF\xBB\xBF", "")))
 if not ok then
     process.exit(ctx, 1, `{file}: {string.match(tostring(document), "[^\n]+")}`)
 end

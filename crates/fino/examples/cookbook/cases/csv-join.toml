@@ -21,31 +21,37 @@ name = "key missing in one file"
 args = ["a.csv", "b.csv", "k"]
 files = { "a.csv" = "k,x\n1,a\n", "b.csv" = "key,y\n1,c\n" }
 status = 1
-stderr_contains = "b.csv: no column named k"
+stderr = "b.csv: no column named k\n"
 
 [[case]]
 name = "short row"
 args = ["a.csv", "b.csv", "k"]
 files = { "a.csv" = "k,x\n1\n", "b.csv" = "k,y\n1,c\n" }
 status = 1
-stderr_contains = "a.csv: row 2 has 1 fields, the header has 2"
+stderr = "a.csv: row 2 has 1 fields, the header has 2\n"
 
 [[case]]
 name = "quote that is never closed"
 args = ["a.csv", "a.csv", "k"]
 files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
 status = 1
-stderr_contains = "a.csv: csv.decode: the quote that opens row 2 field 2 on line 2 is never closed"
+stderr = "a.csv: csv.decode: the quote that opens row 2 field 2 on line 2 is never closed\n"
 
 [[case]]
 name = "column name that would be there twice"
 args = ["a.csv", "b.csv", "k"]
 files = { "a.csv" = "k,x,x_right\n1,a,b\n", "b.csv" = "k,x\n1,c\n" }
 status = 1
-stderr_contains = 'the result would have the column "x_right" twice'
+stderr = "the result would have the column \"x_right\" twice: rename one of them\n"
 
 [[case]]
 name = "usage"
 args = ["a.csv", "b.csv"]
 status = 2
 stderr = "usage: csv-join.luau LEFT RIGHT KEY\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv", "gone.csv", "k"]
+status = 1
+stderr = "cannot read gone.csv\n"

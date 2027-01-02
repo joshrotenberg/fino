@@ -35,14 +35,14 @@ name = "report of another tool"
 args = ["results.json"]
 files = { "results.json" = '{"passed":1}' }
 status = 1
-stderr_contains = 'results.json is not a Vitest or Jest report: '
+stderr = "results.json is not a Vitest or Jest report: numTotalTests, numFailedTests or testResults is wrong\n"
 
 [[case]]
 name = "damaged JSON"
 args = ["results.json"]
 files = { "results.json" = '{"testResults":' }
 status = 1
-stderr_contains = "line 1 column 15"
+stderr = "results.json: json.decode: EOF while parsing a value at line 1 column 15\n"
 
 [[case]]
 name = "usage"
@@ -76,7 +76,7 @@ name = "counts that are not numbers"
 args = ["results.json"]
 files = { "results.json" = '{"numTotalTests":"<script>alert(1)</script>","numFailedTests":0,"testResults":[]}' }
 status = 1
-stderr_contains = 'numTotalTests, numFailedTests or testResults is wrong'
+stderr = "results.json is not a Vitest or Jest report: numTotalTests, numFailedTests or testResults is wrong\n"
 
 [[case]]
 name = "lists and messages that are null"
@@ -93,3 +93,9 @@ stdout_matches = '''(?s).*
 {"name":"a.test.ts","status":"passed","assertionResults":[{"fullName":"adds","status":"passed","failureMessages":null}]},
 {"name":"b.test.ts","status":"failed","message":null,"assertionResults":null}]}
 """
+
+[[case]]
+name = "file that is not there"
+args = ["gone.json"]
+status = 1
+stderr = "cannot read gone.json\n"

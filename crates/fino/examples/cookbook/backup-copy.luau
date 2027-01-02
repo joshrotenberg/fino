@@ -4,6 +4,8 @@
 -- Older backups are listed, and deleted only with --prune. BACKUPS must exist, so that
 -- a backup disk that is not mounted gives an error. DATE is today unless it is given.
 -- A run that is killed can leave a `.fino-copy-dir-*` directory in BACKUPS: delete it by hand.
+-- Exits with 1 when a directory cannot be listed, today's backup exists or a later one does,
+-- and 2 for wrong usage.
 -- Usage: fino backup-copy.luau [--prune] SOURCE BACKUPS KEEP [DATE]
 -- Replaces: `cp -a notes "backups/notes-$(date +%F)"; ls -d backups/notes-* | sort -r | tail -n +8 | xargs rm -rf` (shell)
 local cli = require("@fino/cli")
@@ -41,20 +43,26 @@ if not isDate(date) then
     process.exit(ctx, 2, `DATE must be a day such as 2026-01-31, not "{date}"`)
 end
 local name = path.basename(ctx, source) or process.exit(ctx, 2, `"{args.source}" has no name to use for the backup`)
+local there, info = pcall(fs.metadata, ctx, source .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {source}`) end
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
-for _, entry in fs.list(ctx, backups) do
+local listed, entries = pcall(fs.list, ctx, backups)
+if not listed then process.exit(ctx, 1, `cannot list {backups}`) end
+for _, entry in entries do
     local rest = string.sub(entry.name, #name + 2)
     if entry.name == `{name}-{rest}` and entry.kind == "directory" and isDate(rest) then
         if rest > date then
-            error(`{entry.name} is later than the new backup of {date}, so nothing was copied or deleted`, 0)
+            process.exit(ctx, 1, `{entry.name} is later than the new backup of {date}, so nothing was copied or deleted`)
         end
         table.insert(found, path.join(ctx, backups, entry.name))
     end
 end
 
 local target = path.join(ctx, backups, `{name}-{date}`)
-fs.copy_dir(ctx, source, target)
+if fs.metadata(ctx, target) ~= nil then process.exit(ctx, 1, `{target} exists already`) end
+local copied, problem = pcall(function() fs.copy_dir(ctx, source, target) end)
+if not copied then process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`) end
 io.write_line(ctx, `copied {source} to {target}`)
 -- The new backup is one of those to keep, and it is not in `found`.
 for index = 1, #found + 1 - keep do

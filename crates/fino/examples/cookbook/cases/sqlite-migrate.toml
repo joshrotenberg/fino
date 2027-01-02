@@ -63,7 +63,7 @@ name = "quote that is not closed"
 args = ["app.db", "migrations"]
 files = { "migrations/1-users.sql" = "CREATE TABLE users (name TEXT);\nINSERT INTO users VALUES ('ada);\n" }
 status = 1
-stderr_contains = "1-users.sql: ' is not closed"
+stderr = "1-users.sql: ' is not closed\n"
 changed = ["app.db"]
 
 [[case]]
@@ -71,7 +71,7 @@ name = "names the statement that fails"
 args = ["app.db", "migrations"]
 files = { "migrations/1-users.sql" = "CREATE TABLE users (name TEXT);\nINSERT INTO user VALUES ('ada');\n" }
 status = 1
-stderr_contains = "1-users.sql, statement at line 2: "
+stderr = "1-users.sql, statement at line 2: no such table: user\n"
 changed = ["app.db"]
 
 [[case]]
@@ -90,14 +90,14 @@ name = "two files with one number"
 args = ["app.db", "migrations"]
 files = { "migrations/01-a.sql" = "SELECT 1;\n", "migrations/1-b.sql" = "SELECT 1;\n" }
 status = 1
-stderr_contains = "01-a.sql and 1-b.sql have the same number"
+stderr = "01-a.sql and 1-b.sql have the same number\n"
 
 [[case]]
 name = "file without a number"
 args = ["app.db", "migrations"]
 files = { "migrations/users.sql" = "SELECT 1;\n" }
 status = 1
-stderr_contains = "users.sql does not start with a number"
+stderr = "users.sql does not start with a number\n"
 
 [[case]]
 name = "usage"
@@ -111,3 +111,17 @@ stdout = "applied 1-names.sql\n1 applied, 0 already there\n"
 changed = ["app.db"]
 [case.files]
 "migrations/1-names.sql" = "CREATE TABLE \"a;'\" (x);\nCREATE TABLE `b;'` (x);\nCREATE TABLE [c;'] (x);\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["app.db", "nowhere"]
+status = 1
+stderr = "cannot list nowhere\n"
+
+[[case]]
+name = "error that holds the words of a closed pipe"
+args = ["app.db", "m"]
+files = { "m/1-a.sql" = 'INSERT INTO "stdout: missing" VALUES (1);' }
+status = 1
+stderr = "1-a.sql, statement at line 1: no such table: stdout: missing\n"
+changed = ["app.db"]

@@ -49,7 +49,7 @@ stderr = "fs.list \"d/bad\": entry \"\\xFF\" has a non-UTF-8 name\n1 files or di
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "too many arguments"

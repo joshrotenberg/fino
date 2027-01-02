@@ -23,14 +23,14 @@ name = "list at the top"
 args = ["base.json", "prod.json"]
 files = { "base.json" = "{}", "prod.json" = "[]" }
 status = 1
-stderr_contains = "prod.json: the document must be a JSON object"
+stderr = "prod.json: the document must be a JSON object\n"
 
 [[case]]
 name = "invalid JSON"
 args = ["base.json", "prod.json"]
 files = { "base.json" = '{"a":1,}', "prod.json" = "{}" }
 status = 1
-stderr_contains = "base.json: json.decode: trailing comma at line 1 column 8"
+stderr = "base.json: json.decode: trailing comma at line 1 column 8\n"
 
 [[case]]
 name = "byte order mark"
@@ -42,3 +42,9 @@ stdout = "{\"a\":1}\n"
 name = "usage"
 status = 2
 stderr = "usage: json-merge.luau BASE OVERRIDE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.json", "gone.json"]
+status = 1
+stderr = "cannot read gone.json\n"

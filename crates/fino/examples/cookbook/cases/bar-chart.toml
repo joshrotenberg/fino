@@ -29,13 +29,13 @@ stdin = ""
 name = "line without a value"
 stdin = "tea,5\ncoffee\n"
 status = 1
-stderr_contains = 'line 2: expected name,value and got "coffee"'
+stderr = "line 2: expected name,value and got \"coffee\"\n"
 
 [[case]]
 name = "negative value"
 stdin = "tea,-5\n"
 status = 1
-stderr_contains = "line 1: a bar cannot show -5"
+stderr = "line 1: a bar cannot show -5\n"
 
 [[case]]
 name = "width that is not a number"

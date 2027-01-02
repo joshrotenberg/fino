@@ -52,27 +52,27 @@ name = "route without a method"
 args = ["routes.json"]
 files = { "routes.json" = '{"/users": {}}' }
 status = 1
-stderr_contains = 'routes.json: "/users" must look like "GET /path"'
+stderr = "routes.json: \"/users\" must look like \"GET /path\"\n"
 
 [[case]]
 name = "status that is text"
 args = ["routes.json"]
 files = { "routes.json" = '{"GET /": {"status": "ok"}}' }
 status = 1
-stderr_contains = 'routes.json: the status for "GET /" must be a whole number from 200 to 599'
+stderr = "routes.json: the status for \"GET /\" must be a whole number from 200 to 599\n"
 
 [[case]]
 name = "array instead of an object"
 args = ["routes.json"]
 files = { "routes.json" = "[]" }
 status = 1
-stderr_contains = "routes.json must hold a JSON object"
+stderr = "routes.json must hold a JSON object\n"
 
 [[case]]
 name = "missing file"
 args = ["routes.json"]
 status = 1
-stderr_contains = "routes.json"
+stderr = "cannot read routes.json\n"
 
 [[case]]
 name = "port that is not a number"
@@ -85,3 +85,10 @@ name = "port out of range"
 args = ["routes.json", "70000"]
 status = 2
 stderr = "PORT must be a whole number from 0 to 65535\n"
+
+[[case]]
+name = "routes that are not JSON"
+args = ["routes.json"]
+files = { "routes.json" = "{" }
+status = 1
+stderr = "routes.json: json.decode: EOF while parsing an object at line 1 column 1\n"

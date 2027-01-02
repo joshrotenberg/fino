@@ -71,3 +71,9 @@ name = "usage"
 args = ["--delete", "logs"]
 status = 2
 stderr = "old-files: DAYS is required\nusage: old-files [OPTIONS] DIRECTORY DAYS\ntry 'old-files --help'\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere", "1"]
+status = 1
+stderr = "cannot list nowhere\n"

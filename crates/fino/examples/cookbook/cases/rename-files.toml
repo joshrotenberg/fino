@@ -19,10 +19,30 @@ name = "two files with the same new name"
 args = ["--write", ".", "%d", ""]
 files = { "a1.txt" = "1", "a2.txt" = "2" }
 status = 1
-stderr_contains = "a2.txt would replace a.txt"
+stderr = "a2.txt would replace a.txt\n"
 
 [[case]]
 name = "usage"
 args = ["."]
 status = 2
 stderr = "rename-files: PATTERN is required\nusage: rename-files [OPTIONS] DIRECTORY PATTERN REPLACEMENT\ntry 'rename-files --help'\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere", "a", "b"]
+status = 1
+stderr = "cannot list nowhere\n"
+
+[[case]]
+name = "malformed pattern"
+args = [".", "[", "x"]
+files = { "a.txt" = "" }
+status = 2
+stderr = "bad PATTERN or REPLACEMENT: malformed pattern (missing ']')\n"
+
+[[case]]
+name = "malformed replacement"
+args = [".", "a", "%2"]
+files = { "a.txt" = "" }
+status = 2
+stderr = "bad PATTERN or REPLACEMENT: invalid capture index\n"

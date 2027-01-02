@@ -3,6 +3,7 @@
 -- Print the tests to run for the files changed against a base branch, one path per line.
 -- login.py belongs to test_login.py, login_test.py, login.test.py, login_spec.py or loginTest.py in
 -- any directory. Uncommitted changes count. New files count after `git add`.
+-- Exits with 1 when Git fails, such as for a BASE that does not exist.
 -- Usage: fino changed-tests.luau [BASE]
 -- Replaces: `git diff --name-only main... | grep '^tests/' | xargs pytest` (shell)
 local host = require("@fino/host")
@@ -15,7 +16,7 @@ local function git_paths(...: string): {string}
     -- 16 MiB is the most that Fino captures. The default of 1 MiB is too small for a large repository.
     local result = process.run(ctx, {"git", ...}, {max_output = 16 * 1024 * 1024})
     if not result.success then
-        error(`git {(...)} failed: {result.stderr}`, 0)
+        process.exit(ctx, 1, `git {(...)} failed: {string.match(result.stderr or "", "[^\n]*")}`)
     end
     -- With -z a NUL ends each path, and Git does not quote unusual names.
     local paths = string.split(result.stdout or "", "\0")
@@ -37,6 +38,7 @@ local function subject_of(file: string): string?
     return nil
 end
 
+git_paths("rev-parse", "--git-dir") -- Outside a repository, `git diff` complains about its options.
 local changed = git_paths("diff", "--name-only", "--relative", "--merge-base", "-z", argv[1] or "main", "--")
 local wanted: {[string]: boolean} = {}
 for _, file in changed do

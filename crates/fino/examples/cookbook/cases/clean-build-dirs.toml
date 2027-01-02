@@ -39,7 +39,7 @@ stderr_contains = "skipped work{sep}.git: it belongs to Git"
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "leaves a branch directory in a bare repository alone"

@@ -40,14 +40,14 @@ after = { "public/a.txt" = "a" }
 name = "directory in the place of a file"
 args = ["--write", "site", "public"]
 files = { "site/0.txt" = "0", "site/a" = "a", "public/a/b.txt" = "b" }
-status = 1
-stderr_contains = "is a directory, not a file"
+status = 2
+stderr = "public{sep}a is a directory, not a file\n"
 
 [[case]]
 name = "missing source"
 args = ["--write", "nowhere", "public"]
-status = 1
-stderr_contains = "nowhere"
+status = 2
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "link to a directory in the destination"
@@ -55,8 +55,8 @@ platforms = ["linux", "macos"]
 args = ["--write", "site", "public"]
 files = { "site/a.txt" = "a", "site/sub/x" = "new", "public/" = "", "out/x" = "old" }
 setup = [["ln", "-s", "../out", "public/sub"]]
-status = 1
-stderr_contains = "public/sub is a symlink, not a directory"
+status = 2
+stderr = "public{sep}sub is a symlink, not a directory\n"
 
 [[case]]
 name = "leaves out links in the source"
@@ -71,8 +71,8 @@ after = { "public/a.txt" = "a" }
 name = "file in the place of a directory"
 args = ["--write", "site", "public"]
 files = { "site/0.txt" = "0", "site/sub/x" = "x", "public/sub" = "a file" }
-status = 1
-stderr_contains = "public{sep}sub is a file, not a directory"
+status = 2
+stderr = "public{sep}sub is a file, not a directory\n"
 
 [[case]]
 name = "read-only file in the destination"
@@ -110,8 +110,8 @@ after = { "public/a.txt" = "a" }
 name = "bare repository in the destination"
 args = ["--write", "backup", "srv"]
 files = { "backup/a" = "a", "backup/p.git/HEAD" = "old", "srv/p.git/HEAD" = "new", "srv/p.git/objects/" = "" }
-status = 1
-stderr_contains = "p.git is a bare Git repository, so nothing was copied"
+status = 2
+stderr = "p.git is a bare Git repository, so nothing was copied: use git clone --mirror\n"
 
 [[case]]
 name = "destination inside a bare repository"
@@ -164,8 +164,8 @@ stderr = "{dir}/src/bak overlaps with src, only one is a full path, or one belon
 name = "bare repository in the source"
 args = ["--write", "src", "dst"]
 files = { "src/a" = "a", "src/p.git/HEAD" = "ref: refs/heads/main", "src/p.git/objects/" = "", "src/p.git/refs/" = "" }
-status = 1
-stderr_contains = "p.git is a bare Git repository, so nothing was copied"
+status = 2
+stderr = "p.git is a bare Git repository, so nothing was copied: use git clone --mirror\n"
 
 [[case]]
 name = "usage"

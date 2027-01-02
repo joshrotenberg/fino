@@ -3,6 +3,8 @@
 -- Rotate a log: FILE becomes FILE.1, FILE.1 becomes FILE.2, and only KEEP old logs stay.
 -- Nothing changes without --write. A program that has the log open goes on writing to FILE.1.
 -- A log over KEEP is deleted also when a lower number is free.
+-- Exits with 1 when something else is in the place of an old log, and 2 for wrong usage or a FILE
+-- that is not a file.
 -- Usage: fino log-rotate.luau [--write] FILE KEEP
 -- Replaces: `for n in 2 1; do [ -e app.log.$n ] && mv -f app.log.$n app.log.$((n + 1)); done; mv app.log app.log.1` (shell)
 local cli = require("@fino/cli")
@@ -43,7 +45,7 @@ for _, entry in fs.list(ctx, path.dirname(ctx, file)) do
     if digits ~= nil and string.sub(entry.name, 1, #prefix) == prefix then
         -- Checked before the first change, because a rotation that stops half way loses a log.
         if entry.kind ~= "file" then
-            error(`{entry.name} is a {entry.kind}, not an old log, so nothing was changed`, 0)
+            process.exit(ctx, 1, `{entry.name} is a {entry.kind}, not an old log, so nothing was changed`)
         end
         table.insert(numbers, assert(tonumber(digits)))
     end

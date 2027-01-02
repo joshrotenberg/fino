@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Print the largest files below a directory, with their size in bytes.
+-- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
 -- Usage: fino largest-files.luau [DIRECTORY] [COUNT]
 -- Replaces: `find . -type f -printf '%s  %p\n' | sort -rn | head -n 10` (shell, with GNU find)
 local fs = require("@fino/fs")
@@ -19,6 +20,8 @@ end
 type File = {path: string, size: number}
 
 local files: {File} = {}
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 for entry in fs.walk(ctx, root) do
     local metadata = if entry.kind == "file" then fs.metadata(ctx, entry.path) else nil
     if metadata ~= nil then

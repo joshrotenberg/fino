@@ -3,6 +3,7 @@
 -- Serve canned JSON replies from a file, to test a client without the real API.
 -- The file maps a request to a reply: {"GET /users/1": {"status": 200, "body": {"name": "Ada"}}}.
 -- `status` defaults to 200. A route without a query string matches any query string.
+-- Exits with 1 when ROUTES_FILE cannot be read or used, and 2 for wrong usage.
 -- Usage: fino mock-api.luau ROUTES_FILE [PORT]
 -- Replaces: an `http.server` handler with a dictionary of canned replies (Python)
 local fs = require("@fino/fs")
@@ -20,19 +21,22 @@ if not (port >= 0 and port <= 65535 and port % 1 == 0) then process.exit(ctx, 2,
 
 type Reply = {status: number, body: string}
 local replies: {[string]: Reply} = {}
-local routes = json.decode(fs.read(ctx, file))
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+local parsed, routes = pcall(json.decode, text)
+if not parsed then process.exit(ctx, 1, `{file}: {string.match(tostring(routes), "[^\n]+")}`) end
 if type(routes) ~= "table" or json.is_array(routes) then
-    error(file .. " must hold a JSON object", 0)
+    process.exit(ctx, 1, file .. " must hold a JSON object")
 end
 for route, reply in routes :: {[string]: any} do
     if string.find(route, "^%u+ /") == nil then
-        error(`{file}: "{route}" must look like "GET /path"`, 0)
+        process.exit(ctx, 1, `{file}: "{route}" must look like "GET /path"`)
     elseif type(reply) ~= "table" then
-        error(`{file}: the reply for "{route}" must be an object`, 0)
+        process.exit(ctx, 1, `{file}: the reply for "{route}" must be an object`)
     end
     local status = if reply.status == nil then 200 else reply.status
     if type(status) ~= "number" or status < 200 or status > 599 or status % 1 ~= 0 then
-        error(`{file}: the status for "{route}" must be a whole number from 200 to 599`, 0)
+        process.exit(ctx, 1, `{file}: the status for "{route}" must be a whole number from 200 to 599`)
     end
     replies[route] = {status = status, body = if reply.body == nil then "" else json.encode(reply.body)}
 end

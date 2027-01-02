@@ -46,7 +46,7 @@ args = ["{http}/a"]
 http = [{ path = "/a", status = 302, headers = { location = "/a" } }]
 status = 1
 stdout = { repeat = "302 {http}/a\n", times = 11 }
-stderr_contains = "stopped after 10 redirects"
+stderr = "stopped after 10 redirects\n"
 
 [[case]]
 name = "chain that ends at a closed port"
@@ -54,9 +54,23 @@ args = ["{http}/a"]
 http = [{ path = "/a", status = 302, headers = { location = "http://127.0.0.1:{closed_port}/" } }]
 status = 1
 stdout = "302 {http}/a\n"
-stderr_contains = "refused"
+stderr_contains = "GET http://127.0.0.1:{closed_port}/: @fino/http: connect: "
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: redirect-trace.luau URL\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl"]
+status = 2
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "location that is not an HTTP URL"
+args = ["{http}/old"]
+status = 1
+stdout = "302 {http}/old\n"
+stderr = "GET ftp://host/new: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+http = [{ path = "/old", status = 302, headers = { location = "ftp://host/new" } }]

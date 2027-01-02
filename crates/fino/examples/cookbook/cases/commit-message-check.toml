@@ -83,3 +83,9 @@ args = ["msg"]
 files = { "msg" = "fix(a b): the bug\n" }
 status = 1
 stderr = "fix(a b): the bug\n  - write the subject as type(scope): text or type: text\nthe commit message needs a change\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.txt"]
+status = 2
+stderr = "cannot read gone.txt\n"

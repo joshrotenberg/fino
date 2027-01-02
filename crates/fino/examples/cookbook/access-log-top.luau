@@ -2,6 +2,7 @@
 -- fino: script
 -- Show the most requested paths and the status codes in a web server log.
 -- Reads the common and combined formats of nginx and Apache. Query strings are left out.
+-- Exits with 1 when FILE cannot be read or is not an access log, and 2 for wrong usage.
 -- Usage: fino access-log-top.luau FILE [COUNT]
 -- Replaces: `awk '{print $7}' access.log | cut -d'?' -f1 | sort | uniq -c | sort -rn | head` (shell)
 local fs = require("@fino/fs")
@@ -19,7 +20,9 @@ end
 
 local paths: {[string]: number}, statuses: {[string]: number} = {}, {}
 local skipped = 0
-for _, line in fs.read_lines(ctx, file) do
+local read, lines = pcall(fs.read_lines, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+for _, line in lines do
     local request, status = string.match(line, '"(.-)" (%d%d%d) ')
     if request == nil or status == nil then
         skipped += 1
@@ -31,7 +34,7 @@ for _, line in fs.read_lines(ctx, file) do
     statuses[status] = (statuses[status] or 0) + 1
 end
 if next(statuses) == nil then
-    error(`{file}: no line looks like an access log entry`, 0)
+    process.exit(ctx, 1, `{file}: no line looks like an access log entry`)
 end
 
 local function report(title: string, counts: {[string]: number}, rows: number)

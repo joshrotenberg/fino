@@ -3,6 +3,7 @@
 -- Create a project from a template directory, with `{{name}}` filled in.
 -- The name is the last part of DESTINATION. It replaces `{{name}}` in file contents, file
 -- names and directory names. `.git` is not copied. The template is checked before the first write.
+-- Exits with 1 when the template cannot be used or DESTINATION exists, and 2 for wrong usage.
 -- Usage: fino new-project.luau TEMPLATE DESTINATION
 -- Replaces: `cp -r template app && grep -rl '{{name}}' app | xargs sed -i 's/{{name}}/app/g'` (shell) or Cookiecutter (Python)
 local fs = require("@fino/fs")
@@ -26,6 +27,8 @@ local function fill(text: string): string
     return (string.gsub(text, "{{name}}", name))
 end
 
+local there, info = pcall(fs.metadata, ctx, template .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {template}`) end
 -- Listed and checked before the first write, also because DESTINATION can be inside the template.
 local plan: {{entry: fs_walk.Entry, target: string, text: string?}} = {}
 local sources: {[string]: string} = {}
@@ -35,15 +38,16 @@ for entry in fs.walk(ctx, template) do
     local target = path.join(ctx, destination, fill(relative))
     local text = if entry.kind == "file" then fs.read(ctx, entry.path) else ""
     if entry.kind ~= "file" and entry.kind ~= "directory" then
-        error(`{entry.path} is a {entry.kind}, and a template can hold only files and directories`, 0)
+        process.exit(ctx, 1, `{entry.path} is a {entry.kind}, and a template can hold only files and directories`)
     elseif sources[target] ~= nil then
-        error(`{sources[target]} and {entry.path} would both become {target}`, 0)
+        process.exit(ctx, 1, `{sources[target]} and {entry.path} would both become {target}`)
     elseif fill(text) ~= text and assert(fs.metadata(ctx, entry.path)).readonly then
-        error(`{entry.path} is read-only, so the name cannot be filled in`, 0)
+        process.exit(ctx, 1, `{entry.path} is read-only, so the name cannot be filled in`)
     end
     sources[target] = entry.path
     table.insert(plan, {entry = entry, target = target, text = if fill(text) ~= text then fill(text) else nil})
 end
+if fs.metadata(ctx, destination) ~= nil then process.exit(ctx, 1, `{destination} exists already`) end
 fs.mkdir(ctx, destination)
 local files = 0
 for _, step in plan do

@@ -38,8 +38,8 @@ stderr = "no Git repositories in .\n"
 [[case]]
 name = "directory that does not exist"
 args = ["src"]
-status = 1
-stderr_contains = "src"
+status = 2
+stderr = "cannot list src\n"
 
 [[case]]
 name = "damaged repository between two good ones"

@@ -3,6 +3,7 @@
 -- List the directories that hold no files at any depth, and delete them on request.
 -- `.git` and bare repositories are skipped, because Git needs some of its empty directories. The data
 -- of other tools, such as `.hg` and `.svn`, is not known and not protected.
+-- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
 -- Usage: fino empty-dirs.luau [--delete] DIRECTORY
 -- Replaces: `find DIRECTORY -mindepth 1 -type d -empty -delete`, which enters `.git` too (shell)
 local cli = require("@fino/cli")
@@ -33,7 +34,9 @@ end
 local empty: {string} = {}
 local function isEmpty(directory: string): boolean
     local result = true
-    for _, entry in fs.list(ctx, directory) do
+    local listed, entries = pcall(fs.list, ctx, directory)
+    if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+    for _, entry in entries do
         local child = path.join(ctx, directory, entry.name)
         local git = entry.kind == "directory" and isGit(child, 0)
         if git then

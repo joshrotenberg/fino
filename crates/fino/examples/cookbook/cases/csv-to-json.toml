@@ -19,35 +19,35 @@ name = "short row"
 args = ["items.csv"]
 files = { "items.csv" = "name,price\ntea,4\nmug\n" }
 status = 1
-stderr_contains = "items.csv: row 3 has 1 fields, the header has 2"
+stderr = "items.csv: row 3 has 1 fields, the header has 2\n"
 
 [[case]]
 name = "repeated column"
 args = ["items.csv"]
 files = { "items.csv" = "name,price,name\na,1,b\n" }
 status = 1
-stderr_contains = 'items.csv: the header has the column "name" twice'
+stderr = "items.csv: the header has the column \"name\" twice\n"
 
 [[case]]
 name = "empty file"
 args = ["items.csv"]
 files = { "items.csv" = "" }
 status = 1
-stderr_contains = "items.csv: no header row"
+stderr = "items.csv: no header row\n"
 
 [[case]]
 name = "quote that is never closed"
 args = ["a.csv"]
 files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
 status = 1
-stderr_contains = "csv.decode: the quote that opens row 2 field 2 on line 2 is never closed"
+stderr = "a.csv: csv.decode: the quote that opens row 2 field 2 on line 2 is never closed\n"
 
 [[case]]
 name = "text that is not UTF-8"
 args = ["a.csv"]
 files = { "a.csv" = { base64 = "awpjYWbpCg==" } }
 status = 1
-stderr_contains = "a.csv: json.encode"
+stderr = "a.csv: json.encode: error converting Lua string to &str (incomplete utf-8 byte sequence from index 3)\n"
 
 [[case]]
 name = "too many arguments"
@@ -59,3 +59,9 @@ stderr = "usage: csv-to-json.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: csv-to-json.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv"]
+status = 1
+stderr = "cannot read gone.csv\n"

@@ -2,6 +2,7 @@
 -- fino: script
 -- Split a file into numbered parts of at most LINES lines: big.csv.001, big.csv.002 and so on.
 -- `cat big.csv.[0-9]*` gives the file back. The whole file is read into memory.
+-- Exits with 1 when FILE cannot be read or old parts are there, and 2 for wrong usage.
 -- Usage: fino split-file.luau FILE LINES
 -- Replaces: `split -l 1000 big.csv big.csv.` (shell)
 local fs = require("@fino/fs")
@@ -21,7 +22,8 @@ if size < 1 or size % 1 ~= 0 then
 end
 
 -- Cut the text instead of joining lines, so that every byte and line ending stays the same.
-local text = fs.read(ctx, file)
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
 local parts: {string} = {}
 local first, position, lines = 1, 1, 0
 while position <= #text do
@@ -38,7 +40,7 @@ local prefix = (path.basename(ctx, file) or file) .. "."
 for _, entry in fs.list(ctx, path.dirname(ctx, file)) do
     local number = string.sub(entry.name, #prefix + 1)
     if string.sub(entry.name, 1, #prefix) == prefix and string.match(number, "^%d%d%d+$") then
-        error(`{entry.name} exists: remove the old parts first`, 0)
+        process.exit(ctx, 1, `{entry.name} exists: remove the old parts first`)
     end
 end
 

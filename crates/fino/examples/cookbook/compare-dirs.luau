@@ -2,7 +2,7 @@
 -- fino: script
 -- List the files that are only in one of two directories or differ, and fail if there are any.
 -- Files are compared by content and links by their target. Empty directories are ignored.
--- Exits with 1 when there are differences, and 2 for wrong usage.
+-- Exits with 1 when there are differences, and 2 for wrong usage or a directory that cannot be listed.
 -- Usage: fino compare-dirs.luau LEFT RIGHT
 -- Replaces: `diff -rq LEFT RIGHT` (shell)
 local fs = require("@fino/fs")
@@ -18,11 +18,15 @@ local left, right = argv[1], argv[2]
 local function kindsBelow(root: string): {[string]: string}
     local skip = #path.join(ctx, root, "")
     local kinds: {[string]: string} = {}
-    for entry in fs.walk(ctx, root) do
-        if entry.kind ~= "directory" then
-            kinds[string.sub(entry.path, skip + 1)] = entry.kind
+    -- A traceback would end with 1, which here means that there are differences.
+    local listed = pcall(function()
+        for entry in fs.walk(ctx, root) do
+            if entry.kind ~= "directory" then
+                kinds[string.sub(entry.path, skip + 1)] = entry.kind
+            end
         end
-    end
+    end)
+    if not listed then process.exit(ctx, 2, `cannot list {root}`) end
     return kinds
 end
 

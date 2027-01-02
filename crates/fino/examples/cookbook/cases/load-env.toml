@@ -52,8 +52,8 @@ stderr = "sh failed with status 5\n"
 [[case]]
 name = "no file"
 args = [".env", "true"]
-status = 1
-stderr_contains = ".env"
+status = 2
+stderr = "cannot read .env\n"
 
 [[case]]
 name = "no command"
@@ -95,3 +95,18 @@ name = "standard input that stays open, like a terminal"
 args = [".env", "true"]
 files = { ".env" = "HOST=a\n" }
 setup = [["sh", "-c", "mkfifo in; exec 3<>in; rm in; ! \"$0\" \"$1\" .env touch ran <&3 2> out && test ! -e ran && grep -q 'standard input is not empty' out", "{fino}", "{script}"]]
+
+[[case]]
+name = "command that does not exist"
+args = [".env", "no-such-command"]
+files = { ".env" = "A=1\n" }
+status = 2
+stderr = "cannot run no-such-command\n"
+
+[[case]]
+name = "input over the limit"
+args = ["--stdin", ".env", "true"]
+files = { ".env" = "A=1\n" }
+stdin = { repeat = "                ", times = 1048577 }
+status = 2
+stderr = "cannot read stdin, which can hold 16 MiB at most\n"

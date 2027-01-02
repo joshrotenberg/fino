@@ -2,7 +2,7 @@
 -- fino: script
 -- Request every http link in Markdown files and list the broken ones.
 -- A link ends at the first closing parenthesis. A redirect to another host counts as broken.
--- Exits with 1 when a link is broken, and 2 for wrong usage.
+-- Exits with 1 when a link is broken, and 2 for wrong usage or a file that cannot be read.
 -- Usage: fino link-check.luau [--timeout SECONDS] FILE [FILE ...]
 -- Replaces: `grep -ohE 'https?://[^)>" ]+' *.md | sort -u | xargs -n1 curl -fsSIL` (shell)
 local cli = require("@fino/cli")
@@ -26,7 +26,9 @@ local args = cli.parse(ctx, argv, {
 local timeout, files = args.timeout, args.file
 local urls: {string} = {}
 for _, file in files do
-    for found in string.gmatch(fs.read(ctx, file), "https?://[^%s%)>|\"'`]+") do
+    local read, text = pcall(fs.read, ctx, file)
+    if not read then process.exit(ctx, 2, `cannot read {file}`) end
+    for found in string.gmatch(text, "https?://[^%s%)>|\"'`]+") do
         -- The part after # names a place in the page and is not sent to the server.
         local url = string.gsub(string.gsub(string.gsub(found, "&amp;", "&"), "[].,;:*}\\]+$", ""), "#.*$", "")
         if table.find(urls, url) == nil then
