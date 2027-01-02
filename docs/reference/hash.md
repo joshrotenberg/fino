@@ -58,7 +58,9 @@ hash.sha256_file(ctx: FileContext, path: string): string
 
 Returns the SHA-256 digest of the file at `path` as 64 lowercase hexadecimal characters. It must be a regular file, or a link to one. It can have any size, because it is read in pieces of 64 KiB. Other tasks of a scope wait while it reads.
 
-Raises when the file cannot be opened or read, with the function and the path in the message, and for a directory, a pipe or a device. Raises too when the context has no `fs`, or when its host does not provide `fs.sha256_file`.
+The function reads nothing itself. It calls `ctx.fs.sha256_file(path)`, which the disk provider has. A host that embeds Fino with its own `ctx.fs` supplies it: a function that takes the path, returns the digest as a string and does not yield. A value that it raises and that is not a string, such as a table, reaches the caller as it was raised. The type of the context asks only for `fs`, so `fino check` does not find a host without this function.
+
+Raises when the file cannot be opened or read, with the function and the path in the message, and for a directory, a pipe or a device. Raises too when the context has no `fs`, or when its host does not provide `fs.sha256_file` or gets something other than a string from it.
 
 To check a file, compare its digest with the expected one. Digests from other tools can have uppercase letters, so change them to lowercase first.
 

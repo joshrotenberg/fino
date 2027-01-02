@@ -184,6 +184,23 @@ require("@fino/task").scope(ctx, function(scope)
 end)
 assert(hash.sha256_file({fs = {sha256_file = function(path) return "digest of " .. path end}}, "a") == "digest of a")
 
+local function provided(sha256_file)
+    return {fs = {sha256_file = sha256_file}}
+end
+local denied = {code = "denied"}
+local ok, raised = pcall(hash.sha256_file, provided(function() error(denied) end), "a")
+assert(not ok and raised == denied and raised.code == "denied", tostring(raised))
+fails("no such digest", hash.sha256_file, provided(function() error("no such digest") end), "a")
+for _, result in {
+    function() return 42 end,
+    function() return nil end,
+    function() return end,
+    function() return "a", "b" end,
+    function() return buffer.create(1) end,
+} do
+    fails("hash.sha256_file: fs.sha256_file must return a string", hash.sha256_file, provided(result), "a")
+end
+
 local hasher = hash.sha256_hasher()
 hasher.update("a")
 for _, value in {42, buffer.create(1), {}} do
@@ -242,6 +259,9 @@ fn an_embedded_vm_hashes_in_pieces_and_stops_when_interrupted() -> mlua::Result<
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("module.luau");
     fs::write(&path, "return require('@fino/hash')")?;
+    // Loading the module needs none of the standard libraries.
+    let bare = Lua::new_with(mlua::StdLib::NONE, mlua::LuaOptions::default())?;
+    fino::load_module(&bare, &path)?;
     let lua = Lua::new();
     let module = fino::load_module(&lua, &path)?;
     let new: Function = module.raw_get("sha256_hasher")?;
@@ -256,6 +276,27 @@ fn an_embedded_vm_hashes_in_pieces_and_stops_when_interrupted() -> mlua::Result<
                 let error = function.call::<Value>("abc").unwrap_err();
                 assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
             }
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(err.downcast_ref::<Interrupted>().is_some(), "{err}");
+    // An interrupt inside a provider stays an interrupt.
+    let file: Function = module.raw_get("sha256_file")?;
+    let interrupted = InterruptHandle::default();
+    let request = interrupted.clone();
+    let sha256: Function = module.raw_get("sha256")?;
+    let provider = lua.create_function(move |_, _: Value| {
+        assert!(request.request());
+        sha256.call::<String>("refused")
+    })?;
+    let fs_table = lua.create_table()?;
+    fs_table.raw_set("sha256_file", provider)?;
+    let context = lua.create_table()?;
+    context.raw_set("fs", fs_table)?;
+    let err = interrupted
+        .run(|| {
+            let error = file.call::<Value>((&context, "a")).unwrap_err();
+            assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
             Ok(())
         })
         .unwrap_err();

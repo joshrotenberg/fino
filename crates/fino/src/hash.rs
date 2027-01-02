@@ -9,7 +9,7 @@ use std::{
 use mlua::{Error, Lua, MultiValue, ObjectLike, Table, Value};
 use sha2::{Digest, Sha256};
 
-use crate::InterruptHandle;
+use crate::{InterruptHandle, scoped_call};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
@@ -17,7 +17,10 @@ const CHUNK: usize = 64 * 1024;
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
     exports.raw_set("sha256", lua.create_function(sha256)?)?;
-    exports.raw_set("sha256_file", lua.create_function(module_sha256_file)?)?;
+    exports.raw_set(
+        "sha256_file",
+        scoped_call::function(lua, module_sha256_file)?,
+    )?;
     exports.raw_set("sha256_hasher", lua.create_function(sha256_hasher)?)?;
     exports.set_readonly(true);
     Ok(exports)
@@ -36,8 +39,10 @@ fn sha256(_: &Lua, value: Value) -> mlua::Result<String> {
 }
 
 /// `hash.sha256_file(ctx, path)`, which hands the path to `ctx.fs.sha256_file`.
-/// The messages about the context are those of `@fino/context-check`.
-fn module_sha256_file(_: &Lua, (context, path): (Value, Value)) -> mlua::Result<MultiValue> {
+/// The messages about the context are those of `@fino/context-check`. A value
+/// that the provider raises and that is not a string reaches the caller as it
+/// was raised.
+fn module_sha256_file(lua: &Lua, (context, path): (Value, Value)) -> mlua::Result<MultiValue> {
     InterruptHandle::check_active()?;
     let failure = |problem: &str| Error::runtime(format!("hash.sha256_file: {problem}"));
     let not_context = |found: &str| {
@@ -69,7 +74,11 @@ fn module_sha256_file(_: &Lua, (context, path): (Value, Value)) -> mlua::Result<
     let Value::Function(digest) = digest else {
         return Err(failure("host does not provide fs.sha256_file"));
     };
-    digest.call(path)
+    let results = scoped_call::call::<MultiValue>(lua, &digest, path)?;
+    match (results.len(), results.front()) {
+        (1, Some(Value::String(_))) => Ok(results),
+        _ => Err(failure("fs.sha256_file must return a string")),
+    }
 }
 
 fn digest_chunks<'a>(chunks: impl Iterator<Item = &'a [u8]>) -> mlua::Result<String> {
