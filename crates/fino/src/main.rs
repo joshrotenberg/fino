@@ -520,25 +520,56 @@ fn clear_interrupted() {
     INTERRUPTED.store(0, Ordering::Relaxed);
 }
 
+/// What a SIGINT is to the operation that is running.
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+enum CtrlC {
+    First,
+    /// The first one sent again.
+    Repeat,
+    Final,
+}
+
+/// `requested` says whether the operation is interrupted already, and `first`
+/// and `now` are times as `INTERRUPTED` records them. A `first` of zero means
+/// that something other than Ctrl-C requested the interruption.
+#[cfg(unix)]
+fn classify(requested: bool, first: u64, now: u64) -> CtrlC {
+    if !requested {
+        CtrlC::First
+    } else if first == 0 || now.saturating_sub(first) >= INTERRUPT_REPEAT_MS {
+        CtrlC::Final
+    } else {
+        CtrlC::Repeat
+    }
+}
+
 /// The first Ctrl-C of an operation can be caught. A later one is final.
 /// Safe to call from a signal handler.
 #[cfg(unix)]
 fn note_interrupt(handle: &InterruptHandle, elapsed: Duration) {
     let now = elapsed.as_millis() as u64 + 1;
+    // In this order: the time is recorded before the request, so a handler
+    // that finds the operation requested also finds the time, also when
+    // another thread handles the signal before it.
+    let requested = handle.is_requested();
     let first = INTERRUPTED.load(Ordering::Relaxed);
-    if !handle.is_requested() {
-        // Recorded before the VM is woken, so a script that fails at once
-        // still ends with this status.
-        INTERRUPTED.store(now, Ordering::Relaxed);
-        if !handle.request() {
-            signal_hook::low_level::exit(130);
+    match classify(requested, first, now) {
+        CtrlC::First => {
+            // Recorded before the VM is woken, so a script that fails at once
+            // still ends with this status.
+            INTERRUPTED.store(now, Ordering::Relaxed);
+            if !handle.request() {
+                signal_hook::low_level::exit(130);
+            }
         }
-    } else if first == 0 {
-        // Something else requested the interruption, so this one is later.
-        INTERRUPTED.store(now, Ordering::Relaxed);
-        handle.request_end();
-    } else if now.saturating_sub(first) >= INTERRUPT_REPEAT_MS {
-        handle.request_end();
+        CtrlC::Repeat => {}
+        CtrlC::Final => {
+            if first == 0 {
+                INTERRUPTED.store(now, Ordering::Relaxed);
+            }
+            handle.request_end();
+        }
     }
 }
 
@@ -951,5 +982,23 @@ fn entry_function(
             })?;
             Ok((function, Some(exports)))
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ctrl_c_is_final_from_100_ms_after_the_first() {
+        assert_eq!(classify(false, 0, 1), CtrlC::First);
+        // The time of an earlier operation does not count.
+        assert_eq!(classify(false, 1, 5000), CtrlC::First);
+        assert_eq!(classify(true, 1, 1), CtrlC::Repeat);
+        assert_eq!(classify(true, 1, 100), CtrlC::Repeat);
+        assert_eq!(classify(true, 1, 101), CtrlC::Final);
+        // A handler that read the clock before the first one recorded it.
+        assert_eq!(classify(true, 7, 6), CtrlC::Repeat);
+        assert_eq!(classify(true, 0, 1), CtrlC::Final);
     }
 }

@@ -356,8 +356,16 @@ impl InterruptHandle {
                 || timer_unavailable() && Self::active_deadline().is_some())
             {
                 #[cfg(test)]
-                tests::queue_slow_stores();
+                {
+                    tests::queue_slow_stores();
+                    tests::run_before_disarm();
+                }
                 hook.0.disarm();
+                // An exit or an ending host that arrived since the check
+                // above may have woken this VM before the slot was cleared.
+                if handle.is_exiting() || handle.is_ending() {
+                    hook.0.wake();
+                }
             }
             handle.hook(lua)
         });
@@ -434,12 +442,26 @@ impl InterruptHandle {
     // Most VM safepoints see no request. Only a pending request needs the owner lock.
     #[cold]
     fn clear_pending_on_owner(&self, state: u64) -> bool {
-        self.0.owner.lock().unwrap().thread == Some(thread::current().id())
-            && self
-                .0
-                .active
-                .compare_exchange(state, state & !PENDING, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+        let owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            return false;
+        }
+        // Another signal can add its bits between the read of `state` and the
+        // exchange. The request is taken all the same, or it would be raised
+        // a second time.
+        let mut current = state;
+        while current / GENERATION_STEP == state / GENERATION_STEP && current & PENDING != 0 {
+            match self.0.active.compare_exchange_weak(
+                current,
+                current & !PENDING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+        false
     }
 
     /// Run a cancellable operation. Nested calls on the owning thread share
@@ -867,6 +889,65 @@ mod tests {
         // Makes this thread behave as if the timer thread had failed to start.
         pub(super) static WITHOUT_TIMER: Cell<bool> = const { Cell::new(false) };
         static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+    }
+
+    thread_local! {
+        static BEFORE_DISARM: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed between the callback's read of the state and
+    /// its clearing of the slot, where a signal can land.
+    pub(super) fn run_before_disarm() {
+        if let Some(run) = BEFORE_DISARM.take() {
+            run();
+        }
+    }
+
+    #[test]
+    fn an_ending_that_races_the_disarm_still_reaches_the_script() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        // Requested from inside the `pcall`, so the script catches the first
+        // delivery, which is the one the ending races.
+        let request = lua.create_function({
+            let handle = handle.clone();
+            move |_, ()| {
+                assert!(handle.request());
+                Ok(())
+            }
+        })?;
+        let chunk: mlua::Function = lua
+            .load(
+                r#"
+            local state, request = ...
+            state.caught = not pcall(function() request() while true do end end)
+            for _ = 1, 100 do end
+            state.went_on = true
+        "#,
+            )
+            .into_function()?;
+        let state = lua.create_table()?;
+        let ending = handle.clone();
+        BEFORE_DISARM.set(Some(Box::new(move || assert!(ending.request_end()))));
+        let result = handle.run(|| chunk.call::<()>((&state, request)));
+        assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+        assert!(state.raw_get::<bool>("caught")?);
+        assert!(!state.contains_key("went_on")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_is_taken_when_a_later_signal_changes_the_state_first() {
+        let handle = InterruptHandle::default();
+        let _ = handle.run(|| {
+            assert!(handle.request());
+            let seen = handle.0.active.load(Ordering::SeqCst);
+            assert!(handle.request_end());
+            assert!(handle.take_pending(seen));
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            Ok(())
+        });
     }
 
     // Writes that miss the cache sit in the processor's store buffer for a

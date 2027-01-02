@@ -5,7 +5,11 @@
 use std::{
     fs,
     io::{self, Write},
-    os::unix::process::CommandExt,
+    net::Shutdown,
+    os::{
+        fd::OwnedFd,
+        unix::{net::UnixStream, process::CommandExt},
+    },
     process::{Child, ChildStdin, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -312,12 +316,13 @@ fn a_ctrl_c_status_wins_over_a_closed_standard_output() {
 caught()
 while true do sio.write_line(ctx, "x") end"#;
     fs::write(dir.path().join("s.luau"), format!("{HEAD}{body}\n")).unwrap();
+    let (output, stdout) = Output::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_fino"));
     command
         .arg("s.luau")
         .current_dir(dir.path())
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::null());
     // SAFETY: `signal` is async-signal-safe.
     unsafe {
@@ -331,7 +336,7 @@ while true do sio.write_line(ctx, "x") end"#;
         dir,
     };
     fino.wait_for("ready");
-    drop(fino.child.stdout.take());
+    output.close();
     fino.ctrl_c();
     fino.ends_with(130);
 }
@@ -400,6 +405,31 @@ end}
     fino.wait_for("ready");
     fino.ctrl_c_twice();
     fino.ends_with(130);
+}
+
+/// A standard output that the test can close under the child. Dropping the
+/// reading end of a pipe is not enough: a child that another test starts at
+/// the same moment can inherit it and keep it open. Shutting down the socket's
+/// writing side closes it whoever holds it.
+struct Output {
+    _reader: UnixStream,
+    writer: UnixStream,
+}
+
+impl Output {
+    fn new() -> (Self, Stdio) {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        let child = Stdio::from(OwnedFd::from(writer.try_clone().unwrap()));
+        let output = Self {
+            _reader: reader,
+            writer,
+        };
+        (output, child)
+    }
+
+    fn close(&self) {
+        self.writer.shutdown(Shutdown::Write).unwrap();
+    }
 }
 
 /// A prompt that reads its lines from a pipe.
@@ -482,13 +512,14 @@ end)"#,
 
 #[test]
 fn a_ctrl_c_at_a_prompt_does_not_decide_a_later_status() {
+    let (output, stdout) = Output::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_fino"));
     let dir = TempDir::new().unwrap();
     command
         .args(["-i", "-e", "return"])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::null());
     // SAFETY: `signal` is async-signal-safe.
     unsafe {
@@ -508,7 +539,7 @@ fn a_ctrl_c_at_a_prompt_does_not_decide_a_later_status() {
     writeln!(input, r#"fs.write(ctx, "back", "")"#).unwrap();
     fino.wait_for("back");
     // The prompt's next result has no reader, which is status 141.
-    drop(fino.child.stdout.take());
+    output.close();
     writeln!(input, "1 + 1").unwrap();
     drop(input);
     fino.ends_with(141);

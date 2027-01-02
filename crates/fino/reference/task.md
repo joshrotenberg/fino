@@ -11,7 +11,7 @@ For clean-up of your own, put `pcall` around `task.scope` and write the clean-up
 - After an error or a cancelled scope, everything works.
 - After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and a wait in a new `task.scope`.
 - After a first Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and a wait in a new `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
-- After a second Ctrl-C on Unix, nothing of the script runs any more, code after `pcall` included. Only what scopes own is released.
+- A second Ctrl-C on Unix ends the script once the native call it is in returns or checks for an interruption. Nothing of the script runs after that, code after `pcall` included, and only what scopes own is released. A SIGINT less than 100 ms after the first counts as the first, and a native call that never returns does not end, such as opening a FIFO that nobody writes to.
 - After `SIGTERM` on Unix, nothing of the script runs any more, code after `pcall` included. Only what scopes own is released.
 
 A script that is killed with `SIGKILL` does no clean-up. Its temporary files stay. On macOS and Linux its child processes are stopped.

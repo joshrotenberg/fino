@@ -13,7 +13,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 ### Changed
 
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
-- On Unix, a second Ctrl-C ends a script that caught the first one. `pcall` cannot catch it, so a loop that catches every error now stops, and at the `fino -i` prompt the evaluation ends. A SIGINT less than 100 ms after the first is ignored. [Exit statuses](docs/guide/errors.md#exit-statuses)
+- On Unix, a second Ctrl-C ends a script that caught the first one. `pcall` cannot catch it, so a loop that catches every error now stops, and at the `fino -i` prompt the evaluation ends. A native call that the script is in returns or checks first. A SIGINT less than 100 ms after the first is ignored. [Exit statuses](docs/guide/errors.md#exit-statuses)
 - After `InterruptHandle::request_end` in a Rust host, a `task.scope` closes its tasks. The interruption could be raised a second time and skip that step.
 
 ### Fixed
