@@ -515,7 +515,8 @@ fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed) != 0
 }
 
-/// Forget a Ctrl-C that a prompt has returned from.
+/// Forget a Ctrl-C that a prompt has returned from, so it does not make the
+/// first one of the next evaluation final.
 fn clear_interrupted() {
     INTERRUPTED.store(0, Ordering::Relaxed);
 }
@@ -531,18 +532,18 @@ enum CtrlC {
 }
 
 /// `requested` says whether the operation is interrupted already, and `first`
-/// and `now` are times as `INTERRUPTED` records them. A recent `first` is
-/// this Ctrl-C, also while the handler that recorded it has yet to post the
+/// and `now` are times as `INTERRUPTED` records them. A recorded `first`
+/// counts also while the handler that recorded it has yet to post the
 /// request. A requested operation with a `first` of zero was interrupted by
 /// something other than Ctrl-C.
 #[cfg(unix)]
 fn classify(requested: bool, first: u64, now: u64) -> CtrlC {
-    if first != 0 && now.saturating_sub(first) < INTERRUPT_REPEAT_MS {
-        CtrlC::Repeat
-    } else if requested {
-        CtrlC::Final
-    } else {
+    if first == 0 && !requested {
         CtrlC::First
+    } else if first != 0 && now.saturating_sub(first) < INTERRUPT_REPEAT_MS {
+        CtrlC::Repeat
+    } else {
+        CtrlC::Final
     }
 }
 
@@ -570,8 +571,12 @@ fn note_interrupt(handle: &InterruptHandle, elapsed: Duration) {
             // Recorded before the VM is woken, so a script that fails at once
             // still ends with this status. A handler that loses the claim has
             // the same Ctrl-C as the one that won.
-            if claim(&INTERRUPTED, first, now) && !handle.request() {
-                signal_hook::low_level::exit(130);
+            if claim(&INTERRUPTED, first, now) {
+                #[cfg(test)]
+                tests::between_record_and_request();
+                if !handle.request() {
+                    signal_hook::low_level::exit(130);
+                }
             }
         }
         CtrlC::Repeat => {}
@@ -579,7 +584,9 @@ fn note_interrupt(handle: &InterruptHandle, elapsed: Duration) {
             if first == 0 {
                 INTERRUPTED.store(now, Ordering::Relaxed);
             }
-            handle.request_end();
+            if !handle.request_end() {
+                signal_hook::low_level::exit(130);
+            }
         }
     }
 }
@@ -998,14 +1005,70 @@ fn entry_function(
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use super::*;
+
+    thread_local! {
+        static BETWEEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed between a first Ctrl-C's record and its request.
+    pub(super) fn between_record_and_request() {
+        if let Some(run) = BETWEEN.take() {
+            run();
+        }
+    }
+
+    // The only test that uses `INTERRUPTED`, which is one for the process.
+    #[test]
+    fn a_second_ctrl_c_is_final_before_the_first_is_posted() {
+        let interrupt = InterruptHandle::default();
+        let lua = Lua::new();
+        interrupt.install_vm_hook(&lua);
+        let went_on = Rc::new(Cell::new(false));
+        let press = lua
+            .create_function({
+                let interrupt = interrupt.clone();
+                move |_, ()| {
+                    let second = interrupt.clone();
+                    BETWEEN.set(Some(Box::new(move || {
+                        note_interrupt(&second, Duration::from_millis(150));
+                    })));
+                    note_interrupt(&interrupt, Duration::ZERO);
+                    Ok(())
+                }
+            })
+            .unwrap();
+        let mark = lua
+            .create_function({
+                let went_on = went_on.clone();
+                move |_, ()| {
+                    went_on.set(true);
+                    Ok(())
+                }
+            })
+            .unwrap();
+        lua.globals().set("press", press).unwrap();
+        lua.globals().set("mark", mark).unwrap();
+        clear_interrupted();
+        let ended = interrupt.run(|| {
+            // One Ctrl-C is caught by the `pcall`. A final one is raised again at
+            // the loop after it.
+            lua.load("pcall(function() press() for _ = 1, 9 do end end) for _ = 1, 9 do end mark()")
+                .exec()
+        });
+        clear_interrupted();
+        assert!(ended.is_err());
+        assert!(!went_on.get(), "a loop that catches both went on");
+    }
 
     #[test]
     fn a_ctrl_c_is_final_from_100_ms_after_the_first() {
         assert_eq!(classify(false, 0, 1), CtrlC::First);
-        // The time of an earlier operation does not count.
-        assert_eq!(classify(false, 1, 5000), CtrlC::First);
-        assert_eq!(classify(false, 1, 101), CtrlC::First);
+        // Recorded and not yet posted: a later one is final all the same.
+        assert_eq!(classify(false, 1, 5000), CtrlC::Final);
+        assert_eq!(classify(false, 1, 101), CtrlC::Final);
         // Recorded by a handler that has not posted the request yet.
         assert_eq!(classify(false, 1, 1), CtrlC::Repeat);
         assert_eq!(classify(false, 1, 100), CtrlC::Repeat);

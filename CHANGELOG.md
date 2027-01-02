@@ -13,7 +13,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 ### Changed
 
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
-- On Unix, a second Ctrl-C ends a script that caught the first one. It is raised again each time `pcall` catches it, so a loop that catches every error now stops, and at the `fino -i` prompt the evaluation ends. A native call that the script is in returns or checks first. A SIGINT less than 100 ms after the first is ignored. [Exit statuses](docs/guide/errors.md#exit-statuses)
+- **Breaking:** on Unix, a second Ctrl-C ends a script that caught the first one, where the documentation let the script go on. It is raised again each time `pcall` catches it, so a loop that catches every error now stops, and at the `fino -i` prompt the evaluation ends. A native call that the script is in returns or checks first. A SIGINT less than 100 ms after the first is ignored. Catch one Ctrl-C and do the clean-up or the next step after it, and let the script end at the second. A script that took one Ctrl-C per step has to ask for the step to skip in another way, such as input between steps, and without a Ctrl-C before it: after a caught Ctrl-C a read raises, as a wait and a program do. [Exit statuses](docs/guide/errors.md#exit-statuses)
 - After `InterruptHandle::request_end` in a Rust host, a `task.scope` closes its tasks. The interruption could be raised a second time and skip that step.
 
 ### Fixed

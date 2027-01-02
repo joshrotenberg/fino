@@ -488,6 +488,22 @@ fn a_prompt_goes_on_after_ctrl_c_and_ends_a_catching_loop_at_the_second() {
     prompt.end();
 }
 
+#[test]
+fn each_evaluation_at_a_prompt_can_catch_its_first_ctrl_c() {
+    let mut prompt = Prompt::start();
+    // The loop after `pcall` is where a final Ctrl-C would be raised again.
+    let line =
+        format!("pcall(function() {SPIN} end) for _ = 1, 9 do end went_on = (went_on or 0) + 1");
+    for _ in 0..2 {
+        prompt.start_line(&line);
+        thread::sleep(LATER);
+        prompt.fino.ctrl_c();
+    }
+    prompt.line(r#"print("went_on=" .. went_on)"#);
+    prompt.fino.prints("went_on=2");
+    prompt.end();
+}
+
 /// A task waits and another catches every error. The scope still closes, so a
 /// handle that outlived it starts no more tasks.
 #[test]
