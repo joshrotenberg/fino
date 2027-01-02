@@ -151,8 +151,11 @@ end}"#,
         format!("{HEADER}local options = require(\"./options\")\noptions.reject(ctx)\n"),
     )
     .unwrap();
-    for options in [&["build"][..], &["build", "--bytecode"]] {
-        let app = dir.join(format!("app{EXE_SUFFIX}"));
+    for (options, name) in [
+        (&["build"][..], "app-source"),
+        (&["build", "--bytecode"], "app-bytecode"),
+    ] {
+        let app = dir.join(format!("{name}{EXE_SUFFIX}"));
         let built = Command::new(FINO)
             .current_dir(dir)
             .args(options)
@@ -163,7 +166,6 @@ end}"#,
         assert!(built.status.success(), "{built:?}");
         let output = Command::new(&app).output().unwrap();
         assert_exit(&output, 2, "", "usage: tool NAME\n");
-        fs::remove_file(app).unwrap();
     }
 }
 
@@ -212,8 +214,11 @@ local modules = {
 task.scope(ctx, function() modules[argv[1]][argv[2]](ctx) end)"#,
     )
     .unwrap();
-    for options in [&["build"][..], &["build", "--bytecode"]] {
-        let app = dir.join(format!("app{EXE_SUFFIX}"));
+    for (options, name) in [
+        (&["build"][..], "app-source"),
+        (&["build", "--bytecode"], "app-bytecode"),
+    ] {
+        let app = dir.join(format!("{name}{EXE_SUFFIX}"));
         let built = Command::new(FINO)
             .current_dir(dir)
             .args(options)
@@ -243,7 +248,6 @@ task.scope(ctx, function() modules[argv[1]][argv[2]](ctx) end)"#,
             assert!(stderr.starts_with(&location), "{stderr}");
             assert!(stderr.contains("@fino/task.luau:"), "{stderr}");
         }
-        fs::remove_file(app).unwrap();
     }
 }
 
