@@ -56,7 +56,7 @@ The traceback lists the calls that led to the error, innermost first. The last l
 | 143 | Another program ended Fino with `SIGTERM`, as `kill` does (Unix). |
 | Another number | The script chose it with [`process.exit`](#exit-with-a-status). |
 
-Ctrl-C and `SIGTERM` release what the script's task scopes own first, such as temporary directories and child programs. A script can catch the interruption from the first Ctrl-C and go on. A second Ctrl-C ends it once the native call it is in returns or checks for an interruption, also inside `pcall`, and so does `SIGTERM`. A SIGINT less than 100 ms after the first is the same Ctrl-C sent twice, as `timeout -s INT` sends it. A native call that never returns is not ended by either. A second `SIGTERM` a second or more later ends Fino at once, also then.
+Ctrl-C and `SIGTERM` release what the script's task scopes own first, such as temporary directories and child programs. A script can catch the interruption from the first Ctrl-C and go on. A second Ctrl-C, like `SIGTERM`, is raised at the script's next call, loop step or return, once a native call that it is in returns or checks for an interruption, and again at each later one, so `pcall` does not keep the script going. A SIGINT less than 100 ms after the first is the same Ctrl-C sent twice, as `timeout -s INT` sends it. A native call that never returns is not ended by either. A second `SIGTERM` a second or more later ends Fino at once, also then.
 
 After Ctrl-C the status is 130, also when the script caught the interruption and then returned or raised an error of its own. That error is still printed, except by `fino test` and `fino tasks watch`. A status from an earlier `process.exit` stays.
 

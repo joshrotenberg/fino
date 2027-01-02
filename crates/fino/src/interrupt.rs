@@ -908,12 +908,15 @@ mod tests {
         let lua = mlua::Lua::new();
         let handle = InterruptHandle::default();
         handle.install_vm_hook(&lua);
-        // Requested from inside the `pcall`, so the script catches the first
-        // delivery, which is the one the ending races.
+        // Requested and armed from inside the `pcall`, so the script catches
+        // the first delivery, which is the one the ending races. A callback
+        // that another test's wake started before then finds nothing armed.
         let request = lua.create_function({
             let handle = handle.clone();
             move |_, ()| {
                 assert!(handle.request());
+                let ending = handle.clone();
+                BEFORE_DISARM.set(Some(Box::new(move || assert!(ending.request_end()))));
                 Ok(())
             }
         })?;
@@ -928,8 +931,6 @@ mod tests {
             )
             .into_function()?;
         let state = lua.create_table()?;
-        let ending = handle.clone();
-        BEFORE_DISARM.set(Some(Box::new(move || assert!(ending.request_end()))));
         let result = handle.run(|| chunk.call::<()>((&state, request)));
         assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
         assert!(state.raw_get::<bool>("caught")?);
