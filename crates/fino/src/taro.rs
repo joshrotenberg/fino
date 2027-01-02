@@ -125,6 +125,15 @@ pub(crate) fn library_luau(path: &str) -> Option<&'static str> {
     Some(library.luau)
 }
 
+/// The bytecode of the library that a bundle records under `path`, where `luau`
+/// is the text that the build compiled.
+pub(crate) fn library_bytecode(path: &str, luau: &str) -> Option<&'static [u8]> {
+    let at = LIBRARIES
+        .iter()
+        .position(|library| library.path == path && library.luau == luau)?;
+    LibraryId(at).bytecode()
+}
+
 fn compiler() -> mlua::Result<Rc<Compiler>> {
     if let Some(compiler) = COMPILER.with_borrow(Clone::clone) {
         return Ok(compiler);

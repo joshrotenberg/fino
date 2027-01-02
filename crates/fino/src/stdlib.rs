@@ -83,7 +83,9 @@ static BYTECODE: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/stdlib_b
 /// what runs at each request.
 ///
 /// A [bundle](crate::bundle) brings its own copy of these modules. The VM treats
-/// that copy the same way, and runs the bundle loader without native code.
+/// that copy the same way, and runs the bundle loader without native code. Where
+/// a source payload has the text of a shipped module, the VM loads the bytecode
+/// of that text too.
 ///
 /// The bytecode is what [`standard_module_compiler`] makes of the sources, so
 /// tracebacks name the same chunks, functions and lines. Give the VM that

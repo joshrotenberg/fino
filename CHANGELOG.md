@@ -12,6 +12,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- A standalone in the source format starts sooner when it uses shipped modules. It loads them from the bytecode that is built into the runner, as `fino FILE` does, in place of compiling their text. A module whose text differs from the shipped one is compiled from its text, as before. [Source and bytecode](docs/guide/build.md#source-and-bytecode)
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
 
 ## 0.1.0 - 2027-01-01
