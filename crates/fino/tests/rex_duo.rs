@@ -16,6 +16,18 @@ fn example() -> PathBuf {
 /// The tools that the stand-in and the test programs call.
 const TOOLS: [&str; 7] = ["cat", "mv", "rm", "sleep", "tail", "touch", "wc"];
 
+/// A tool of the system, never one of the caller's `PATH`.
+fn system(tool: &str) -> PathBuf {
+    ["/usr/bin", "/bin"]
+        .iter()
+        .map(|folder| Path::new(folder).join(tool))
+        .find(|path| {
+            fs::metadata(path)
+                .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| panic!("{tool} is not in /usr/bin or /bin"))
+}
+
 /// A directory with the stand-in and the programs that run in it. Its `bin` is
 /// their whole path, so no `rex`, `claude` or `codex` of the machine is on it.
 struct Desk {
@@ -31,14 +43,8 @@ impl Desk {
         }
         fs::copy(example().join("stand-in/rex"), dir.path().join("bin/rex")).unwrap();
         fs::copy(example().join("rex.luau"), dir.path().join("work/rex.luau")).unwrap();
-        let inherited = env::var_os("PATH").unwrap();
         for tool in TOOLS {
-            let found = env::split_paths(&inherited)
-                .map(|directory| directory.join(tool))
-                .find(|path| path.is_file())
-                .unwrap_or_else(|| panic!("{tool} is not on PATH"));
-            let found = std::path::absolute(found).unwrap();
-            symlink(found, dir.path().join("bin").join(tool)).unwrap();
+            symlink(system(tool), dir.path().join("bin").join(tool)).unwrap();
         }
         Self { dir, delay }
     }
@@ -110,10 +116,11 @@ end)
 
     /// Whether a process still follows this stand-in's events.
     fn listens(&self) -> bool {
-        let output = Command::new("ps")
+        let output = Command::new(system("ps"))
             .args(["-A", "-o", "args="])
             .output()
             .unwrap();
+        assert!(output.status.success(), "{output:?}");
         let events = self.dir.path().join("state/events");
         String::from_utf8_lossy(&output.stdout).contains(events.to_str().unwrap())
     }
@@ -158,7 +165,10 @@ exit 4"#,
     let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
     let output = desk.fino(&[script, work, "the last commit", "60"]);
     let sleeper = fs::read_to_string(desk.dir.path().join("state/sleeper")).unwrap();
-    Command::new("kill").arg(sleeper.trim()).status().unwrap();
+    Command::new(system("kill"))
+        .arg(sleeper.trim())
+        .status()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     // A look can overtake the events on a slow machine. The script then sees
