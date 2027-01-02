@@ -3,7 +3,7 @@
 use std::{
     path::Path,
     process::Command,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -1229,7 +1229,10 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
         assert!(started.elapsed() < Duration::from_secs(2), "{journal}");
 
         let (signal, opening) = std::sync::mpsc::channel();
+        let signal = Arc::new(Mutex::new(Some(signal)));
+        let slot = Arc::clone(&signal);
         let mark_opened = lua.create_function(move |_, ()| {
+            let signal = slot.lock().unwrap().take().expect("opened twice");
             signal.send(Instant::now()).unwrap();
             Ok(())
         })?;
@@ -1239,18 +1242,21 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
             slot.set(Instant::now()).unwrap();
             Ok(())
         })?;
-        // The holder's 300 ms start once the script has opened the database.
+        let immediate = lua.create_table_from([("mode", "immediate")])?;
+        // The holder's 300 ms start once the script has opened the database,
+        // or once the sender is gone without that.
         let released = std::thread::spawn(move || {
-            let opened = opening.recv_timeout(Duration::from_secs(10)).ok();
+            let opened = opening.recv().ok();
             let release = release_after(holder, Duration::from_millis(300));
             (opened, release.join().unwrap())
         });
 
-        let immediate = lua.create_table_from([("mode", "immediate")])?;
         let started = Instant::now();
         let seen: fino::mlua::Result<i64> =
             work.call((&ctx, path, Value::Nil, immediate, mark_opened, mark_began));
         let returned = started.elapsed();
+        // A script that failed before it opened has left the sender here.
+        signal.lock().unwrap().take();
         let (opened, (releasing, done)) = released.join().unwrap();
 
         let after_start = |at: Instant| at.duration_since(started);
