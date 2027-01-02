@@ -3,6 +3,7 @@
 use std::{
     path::Path,
     process::Command,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -1163,10 +1164,16 @@ fn hold_write_lock(disk: &Path, begin: &str) -> rusqlite::Result<Connection> {
     Ok(holder)
 }
 
-fn release_after(holder: Connection, wait: Duration) -> std::thread::JoinHandle<()> {
+/// Commits after `wait` and returns the times just before and just after the commit.
+fn release_after(
+    holder: Connection,
+    wait: Duration,
+) -> std::thread::JoinHandle<(Instant, Instant)> {
     std::thread::spawn(move || {
         std::thread::sleep(wait);
+        let before = Instant::now();
         holder.execute_batch("COMMIT").unwrap();
+        (before, Instant::now())
     })
 }
 
@@ -1177,9 +1184,10 @@ fn lock_context(lua: &Lua) -> fino::mlua::Result<fino::mlua::Table> {
 }
 
 const READ_THEN_WRITE: &str = r#"
-    local ctx, path, open, mode = ...
+    local ctx, path, open, mode, began = ...
     return ctx.sqlite.with_open(path, function(db)
         return db:transaction(function(tx)
+            if began then began() end
             local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
             tx:execute("INSERT INTO visits VALUES ('script', ?1)", {seen})
             return seen
@@ -1220,11 +1228,26 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
         assert_eq!(kind, "busy", "{journal}");
         assert!(started.elapsed() < Duration::from_secs(2), "{journal}");
 
+        let began = Arc::new(OnceLock::new());
+        let slot = Arc::clone(&began);
+        let mark = lua.create_function(move |_, ()| {
+            slot.set(Instant::now()).unwrap();
+            Ok(())
+        })?;
+
         let released = release_after(holder, Duration::from_millis(300));
         let started = Instant::now();
-        let seen: i64 = work.call((&ctx, path, Value::Nil, immediate))?;
+        let seen: i64 = work.call((&ctx, path, Value::Nil, immediate, mark))?;
         let waited = started.elapsed();
-        released.join().unwrap();
+        let (releasing, done) = released.join().unwrap();
+        let after_start = |at: Instant| at.duration_since(started);
+        println!(
+            "{journal}: release began {:?}, release finished {:?}, transaction began {:?}, \
+             call returned {waited:?}",
+            after_start(releasing),
+            after_start(done),
+            after_start(*began.get().expect("the transaction did not begin")),
+        );
         // The script read the holder's committed row before it wrote its own.
         assert_eq!(seen, 1, "{journal}");
         assert!(
