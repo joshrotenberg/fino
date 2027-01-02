@@ -269,6 +269,7 @@ pub fn filesystem(
         "read",
         lua.create_function(move |lua, value: Value| {
             let path = path_string(&value, "fs.read")?;
+            crate::InterruptHandle::check_cleanup_active()?;
             let contents = read(&path).map_err(|error| path_error("fs.read", &path, error))?;
             lua.create_string(contents)
         })?,

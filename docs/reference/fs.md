@@ -10,7 +10,7 @@ local fs = require("@fino/fs")
 
 Every function takes the script's `ctx` first. Paths are text. A relative path starts at the current working directory. When an operation fails, the function raises an error that names the function, the path and the reason from the operating system. Use `pcall` to handle it. File contents are Luau strings, which can hold any bytes.
 
-After a script caught a Ctrl-C the functions here still work, so it can remove its own files. [Clean-up](task.md) has the one rule they follow, also for deadlines. `watch.next` is the one that waits.
+After a script caught a Ctrl-C the functions here still work, so it can remove its own files. [Clean-up](task.md) has the one rule they follow, also for deadlines. `watch.next` is the one that can wait.
 
 - [`fs.read`](#fsread): Returns the whole contents of a file as a string.
 - [`fs.read_bounded`](#fsread_bounded): Returns the whole contents of a file, and raises when the file has more than `maxBytes` bytes.
@@ -605,7 +605,7 @@ fs.walk(
 
 Returns an iterator over everything inside a directory, for use in a `for` loop. Each directory comes before its contents, and siblings come in name order. The directory itself is not included. Symbolic links are reported and not followed.
 
-`maxDepth` limits how far down it goes: 1 gives only the direct children. Without it, the whole tree is walked. Each directory is read when the loop reaches it, so an error for a missing or unreadable directory comes from the loop.
+`maxDepth` limits how far down it goes: 1 gives only the direct children. Without it, the whole tree is walked. Each directory is read when the loop reaches it, so an error for a missing or unreadable directory comes from the loop. The iterator checks for an interruption when it reads a directory, not for an entry that it has already read. In a script, an interruption is still raised between the steps of the loop.
 
 Example:
 
@@ -869,7 +869,7 @@ A directory watch from `fs.watch`. It works until its scope ends.
 Type name in a script: `types.Watch`, after `local types = require("@fino/fs-watch")`.
 
 - `read Watch.poll(): boolean`: returns `true` when something changed since the last call to `poll` or `next`, without waiting.
-- `read Watch.next(): ()`: waits until something changes. Other tasks in the scope keep running. It has no time limit of its own, so put `task.with_timeout` around the scope to add one.
+- `read Watch.next(): ()`: returns at once for a change that it has not returned yet, and otherwise waits for one. After a caught Ctrl-C that wait raises. Other tasks in the scope keep running. It has no time limit of its own, so put `task.with_timeout` around the scope to add one.
 
 ## Short type names
 

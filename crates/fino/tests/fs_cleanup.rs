@@ -7,6 +7,10 @@ use std::{
     os::unix::{fs::symlink, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -18,14 +22,15 @@ use fino::{
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
 
-/// Every function of `@fino/fs` but `watch`, which waits, and the functions
-/// of `@lune/fs`. Without a name it returns the functions it does not call.
+/// Every function of `@fino/fs`, the `poll` of a watch and the functions of
+/// `@lune/fs`. Without a name it returns the functions it does not call.
 const CALLS: &str = r#"
 local fs = require("@fino/fs")
 local lune = require("@lune/fs")
 local task = require("@fino/task")
 local ctx, dir, name, arrange, reset, results = ...
 local function at(entry) return `{dir}/{entry}` end
+local watching
 local calls = {
     read = function() fs.read(ctx, at("file")) end,
     read_bounded = function() fs.read_bounded(ctx, at("file"), 100) end,
@@ -49,6 +54,8 @@ local calls = {
     temp_file = function(scope) fs.temp_file(ctx, scope, dir) end,
     lune_read_file = function() lune.readFile(at("file")) end,
     lune_read_dir = function() lune.readDir(dir) end,
+    watch = function(scope) fs.watch(ctx, scope, dir) end,
+    watch_poll = function() watching.poll() end,
 }
 if name == nil then
     local missing = {}
@@ -60,6 +67,8 @@ if name == nil then
     return names, missing
 end
 task.scope(ctx, function(scope)
+    -- Opened before the state is arranged, on a directory that `reset` keeps.
+    if name == "watch_poll" then watching = fs.watch(ctx, scope, at("..")) end
     arrange()
     for _ = 1, 2 do
         reset()
@@ -131,17 +140,19 @@ fn every_fs_function_follows_one_rule() -> mlua::Result<()> {
     let dir = root.to_str().unwrap().to_owned();
     let (names, missing): (Vec<String>, Vec<String>) =
         host.script.call((&host.ctx, dir.as_str()))?;
-    assert_eq!(missing, ["watch"]);
+    assert!(missing.is_empty(), "{missing:?}");
 
     for name in &names {
         for state in [State::Caught, State::Pending, State::Ending, State::Expired] {
+            // Opening a watch can take a while on a loaded machine.
+            let limit = Duration::from_millis(if name == "watch_poll" { 2000 } else { 200 });
             let interrupt = host.interrupt.clone();
             let arrange = host.lua.create_function(move |_, ()| {
                 match state {
                     State::Caught => Host::caught(&interrupt),
                     State::Pending => assert!(interrupt.request()),
                     State::Ending => assert!(interrupt.request_end()),
-                    State::Expired => thread::sleep(Duration::from_millis(250)),
+                    State::Expired => thread::sleep(limit + Duration::from_millis(50)),
                 }
                 Ok(())
             })?;
@@ -163,9 +174,7 @@ fn every_fs_function_follows_one_rule() -> mlua::Result<()> {
             };
             // The operation itself ends with the interruption or the deadline.
             let _ = match state {
-                State::Expired => host
-                    .interrupt
-                    .run_until(Instant::now() + Duration::from_millis(200), call),
+                State::Expired => host.interrupt.run_until(Instant::now() + limit, call),
                 _ => host.interrupt.run(call),
             };
             let results: Vec<String> = results.sequence_values().collect::<mlua::Result<_>>()?;
@@ -266,6 +275,177 @@ fn a_hosts_run_until_still_refuses_an_interrupted_operation() {
         assert!(interrupt.run_until(deadline, || Ok(())).is_err());
         Ok(())
     });
+}
+
+#[test]
+fn a_refused_poll_keeps_its_notification() -> mlua::Result<()> {
+    let host = Host::new(
+        r#"
+local fs = require("@fino/fs")
+local task = require("@fino/task")
+local ctx, dir, request, state = ...
+task.scope(ctx, function(scope)
+    local watch = fs.watch(ctx, scope, dir)
+    fs.write(ctx, `{dir}/changed`, "x")
+    -- Time for the system to report the change before the request.
+    local until_time = os.clock() + 0.5
+    while os.clock() < until_time do end
+    request()
+    state.refused = not pcall(watch.poll)
+    until_time = os.clock() + 10
+    while not state.kept and os.clock() < until_time do
+        state.kept = watch.poll()
+    end
+end)
+"#,
+    )?;
+    let interrupt = host.interrupt.clone();
+    let request = host.lua.create_function(move |_, ()| {
+        assert!(interrupt.request());
+        Ok(())
+    })?;
+    let state = host.lua.create_table()?;
+    let dir = host.dir.path().to_str().unwrap();
+    let _ = host
+        .interrupt
+        .run(|| host.script.call::<()>((&host.ctx, dir, request, &state)));
+    assert!(state.raw_get::<bool>("refused")?);
+    assert!(state.raw_get::<bool>("kept")?);
+    Ok(())
+}
+
+#[test]
+fn a_hosts_read_callback_is_not_called_for_an_unreceived_interruption() -> mlua::Result<()> {
+    let lua = Lua::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let filesystem = fino::filesystem(&lua, move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(Vec::new())
+    })?;
+    let read: Function = filesystem.raw_get("read")?;
+    let interrupt = InterruptHandle::default();
+    let _ = interrupt.run(|| {
+        assert!(interrupt.request());
+        let error = read.call::<()>("file").unwrap_err();
+        assert!(
+            error.to_string().contains("evaluation interrupted"),
+            "{error}"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        read.call::<()>("file")?;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let _ = interrupt.run_until(Instant::now() + Duration::from_millis(20), || {
+        thread::sleep(Duration::from_millis(40));
+        let error = read.call::<()>("file").unwrap_err();
+        assert!(error.to_string().contains("deadline exceeded"), "{error}");
+        Ok(())
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn an_interruption_while_copy_dir_stages_leaves_the_destination() -> mlua::Result<()> {
+    let dir = TempDir::new()?;
+    let (source, destination) = (dir.path().join("source"), dir.path().join("destination"));
+    fs::create_dir(&source)?;
+    // Enough entries that the copy is still staging when the request arrives.
+    for index in 0..4000 {
+        fs::write(source.join(index.to_string()), "x")?;
+    }
+    fs::create_dir(&destination)?;
+    fs::write(destination.join("old"), "kept")?;
+    let lua = Lua::new();
+    let filesystem = fino::disk_filesystem(&lua)?;
+    let copy_dir: Function = filesystem.raw_get("copy_dir")?;
+    let options = lua.create_table()?;
+    options.raw_set("overwrite", true)?;
+    let staged = {
+        let parent = dir.path().to_owned();
+        move || {
+            fs::read_dir(&parent).unwrap().find_map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name();
+                name.to_string_lossy()
+                    .starts_with(".fino-copy-dir-")
+                    .then(|| entry.path())
+            })
+        }
+    };
+    let interrupt = InterruptHandle::default();
+    let requester = thread::spawn({
+        let (interrupt, staged) = (interrupt.clone(), staged.clone());
+        move || {
+            let start = Instant::now();
+            // Until the staged copy holds an entry.
+            while !staged().is_some_and(|path| {
+                fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+            }) {
+                assert!(start.elapsed() < Duration::from_secs(20), "no staging");
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(interrupt.request());
+        }
+    });
+    let result = interrupt.run(|| {
+        copy_dir.call::<()>((
+            source.to_str().unwrap(),
+            destination.to_str().unwrap(),
+            &options,
+        ))
+    });
+    requester.join().unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("evaluation interrupted"), "{error}");
+    let left: Vec<_> = fs::read_dir(&destination)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<_>>()?;
+    assert_eq!(left, ["old"]);
+    assert_eq!(fs::read_to_string(destination.join("old"))?, "kept");
+    assert_eq!(staged(), None);
+    Ok(())
+}
+
+#[test]
+fn a_bounded_clean_up_keeps_an_earlier_deadline_of_the_host() -> mlua::Result<()> {
+    let host = Host::new(
+        r#"
+local task = require("@fino/task")
+return function(ctx, state)
+    state.short = task.with_timeout(ctx, 30, function() return "returned" end)
+    task.with_timeout(ctx, 30, function()
+        state.ran = true
+        while true do end
+    end)
+end
+"#,
+    )?;
+    host.interrupt.install_vm_hook(&host.lua);
+    let script: Function = host.script.call(())?;
+    let state = host.lua.create_table()?;
+    let start = Instant::now();
+    let mut result = None;
+    let _ = host
+        .interrupt
+        .run_until(Instant::now() + Duration::from_millis(500), || {
+            Host::caught(&host.interrupt);
+            result = Some(script.call::<()>((&host.ctx, &state)));
+            Ok(())
+        });
+    let error = result.unwrap().unwrap_err().to_string();
+    assert!(error.contains("evaluation deadline exceeded"), "{error}");
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(state.raw_get::<String>("short")?, "returned");
+    assert!(state.raw_get::<bool>("ran")?);
+    Ok(())
 }
 
 /// A script that holds `lock`, waits for Ctrl-C and catches it.

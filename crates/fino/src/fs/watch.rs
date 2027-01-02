@@ -7,7 +7,7 @@ use mlua::{AnyUserData, Error, Function, Lua, Value};
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 
 use super::{path_error, path_string};
-use crate::{event_loop::Signal, task_resources::ResourceOwner};
+use crate::{InterruptHandle, event_loop::Signal, task_resources::ResourceOwner};
 
 #[derive(Default)]
 struct Pending {
@@ -21,6 +21,7 @@ pub(super) fn begin(
 ) -> mlua::Result<(Function, Signal)> {
     let owner = owner.borrow::<ResourceOwner>()?.clone();
     let path = path_string(&path, "fs.watch")?;
+    InterruptHandle::check_cleanup_active()?;
     let directory =
         fs::canonicalize(path.as_ref()).map_err(|error| path_error("fs.watch", &path, error))?;
     if !directory
@@ -84,6 +85,8 @@ pub(super) fn begin(
         if active.lock().unwrap().is_none() {
             return Err(Error::runtime("filesystem watch scope has closed"));
         }
+        // Before the notification is taken, so a refused poll keeps it.
+        InterruptHandle::check_cleanup_active()?;
         let mut pending = pending.lock().unwrap();
         if let Some(error) = &pending.error {
             return Err(Error::runtime(format!("fs.watch: {error}")));
@@ -97,7 +100,7 @@ pub(super) fn begin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InlineLanguage, InterruptHandle, load_inline, standard_context};
+    use crate::{InlineLanguage, load_inline, standard_context};
 
     #[test]
     fn scope_closes_the_native_watch_even_if_lua_keeps_the_poll_function() -> mlua::Result<()> {
