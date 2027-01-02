@@ -1,4 +1,4 @@
-//! JSON over ordinary Luau values, with private weak markers for empty arrays.
+//! JSON over ordinary Luau values, with private marks for empty arrays.
 //!
 //! Documents normally take the direct paths in `decode` and `encode`, which
 //! work on the raw Luau stack. Those decline anything they do not fully
@@ -19,13 +19,12 @@ use serde::{
 use serde_json::Value as Json;
 
 use crate::{
-    InterruptHandle,
-    data_tables::{Shape, array_values, shape},
+    InterruptHandle, array_marks as marks,
+    data_tables::{Shape, array_copy, shape},
 };
 
 mod decode;
 mod encode;
-mod marks;
 #[cfg(test)]
 mod tests;
 
@@ -82,11 +81,7 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     )?;
     exports.raw_set(
         "array",
-        lua.create_function(|lua, value: Value| {
-            let array = array_values(lua, value, "json.array")?;
-            marks::insert(&array);
-            Ok(array)
-        })?,
+        lua.create_function(|lua, value: Value| array_copy(lua, value, "json.array"))?,
     )?;
     exports.set_readonly(true);
     Ok(exports)

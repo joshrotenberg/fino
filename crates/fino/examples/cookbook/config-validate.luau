@@ -32,9 +32,7 @@ local function has_type(value: unknown, wanted: string): boolean
     if wanted == "integer" then
         return type(value) == "number" and value % 1 == 0
     elseif wanted == "array" or wanted == "table" then
-        -- TOML and YAML decode an empty list and an empty table to the same value, so accept both.
-        local either = type(value) == "table" and next(value) == nil and decode ~= json.decode
-        return type(value) == "table" and value ~= yaml.null and (either or json.is_array(value) == (wanted == "array"))
+        return type(value) == "table" and value ~= yaml.null and json.is_array(value) == (wanted == "array")
     end
     return type(value) == wanted
 end

@@ -30,6 +30,22 @@ stdout = "app.json: b must be of type array\napp.json: c must be of type string\
 stderr = "app.json: 2 of 3 checks failed\n"
 
 [[case]]
+name = "TOML tells an empty list from an empty table"
+args = ["app.toml", "a:array", "b:array", "c:table"]
+files = { "app.toml" = "a = []\nb = {}\nc = []\n" }
+status = 1
+stdout = "app.toml: b must be of type array\napp.toml: c must be of type table\n"
+stderr = "app.toml: 2 of 3 checks failed\n"
+
+[[case]]
+name = "YAML tells an empty list from an empty map"
+args = ["app.yaml", "a:array", "b:array", "c:table"]
+files = { "app.yaml" = "a: []\nb: {}\nc: []\n" }
+status = 1
+stdout = "app.yaml: b must be of type array\napp.yaml: c must be of type table\n"
+stderr = "app.yaml: 2 of 3 checks failed\n"
+
+[[case]]
 name = "syntax error"
 args = ["app.toml", "name:string"]
 files = { "app.toml" = "name = \n" }

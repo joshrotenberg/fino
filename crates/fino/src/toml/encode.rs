@@ -10,7 +10,7 @@ use toml_writer::TomlWrite;
 
 use super::{MAX_BYTES, MAX_VALUE_DEPTH};
 use crate::{
-    InterruptHandle,
+    InterruptHandle, array_marks,
     data_tables::{Shape, ValuePath, shape},
     json::MAX_SAFE_INTEGER,
 };
@@ -36,14 +36,13 @@ pub(super) fn datetime(_: &Lua, value: Value) -> mlua::Result<DateLiteral> {
     Ok(DateLiteral(text))
 }
 
-pub(super) fn document(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<LuaString> {
+pub(super) fn document(lua: &Lua, value: Value) -> mlua::Result<LuaString> {
     InterruptHandle::check_active()?;
     let Value::Table(table) = value else {
         return Err(Error::runtime("toml.encode expects a document table"));
     };
     let mut writer = Encoder {
         output: Output(String::new()),
-        arrays,
         active: HashSet::new(),
     };
     writer.table(table, 0, &ValuePath::Root("toml.encode"))?;
@@ -80,13 +79,12 @@ fn limit(_: fmt::Error) -> Error {
     Error::runtime("toml.encode: document exceeds 4 MiB")
 }
 
-struct Encoder<'a> {
+struct Encoder {
     output: Output,
-    arrays: &'a Table,
     active: HashSet<*const c_void>,
 }
 
-impl Encoder<'_> {
+impl Encoder {
     fn value(&mut self, value: Value, depth: u32, path: &ValuePath<'_>) -> mlua::Result<()> {
         InterruptHandle::check_active()?;
         if depth > MAX_VALUE_DEPTH {
@@ -138,8 +136,7 @@ impl Encoder<'_> {
         if !self.active.insert(id) {
             return Err(Error::runtime("toml.encode: cyclic table"));
         }
-        let marked: Option<bool> = self.arrays.raw_get(&table)?;
-        let shape = shape(&table, marked.unwrap_or(false)).map_err(|error| match error {
+        let shape = shape(&table, array_marks::contains(&table)).map_err(|error| match error {
             Error::RuntimeError(message) => path.error(&message),
             other => other,
         })?;

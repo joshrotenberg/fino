@@ -12,6 +12,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- **Breaking:** an empty list keeps its mark between `@fino/json`, `@fino/toml` and `@fino/yaml`. `json.encode`, `toml.encode` and `yaml.encode` write `[]` for a list with no items that any of the three decoded or made with `array`, also when the script emptied it, where a list from another of the modules was written as `{}`. `json.is_array` returns `true` for it. Two calls that worked now raise an error. `toml.encode` refuses an empty list from `json` or `yaml` as the whole document, which it wrote as an empty document: pass `{}` for an empty document, or put the list in a named field. An encoder refuses a list with no items from another of the modules that the script gave a string key: put the keys in a new table.
 - A standalone in the source format starts sooner when it uses shipped modules. It loads them from the bytecode that is built into the runner, as `fino FILE` does, in place of compiling their text. A module whose text differs from the shipped one is compiled from its text, as before. [Source and bytecode](docs/guide/build.md#source-and-bytecode)
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
 
