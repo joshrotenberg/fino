@@ -280,7 +280,7 @@ pub(crate) fn module(lua: &Lua, interrupt: InterruptHandle) -> mlua::Result<Tabl
             };
             let duration = Duration::try_from_secs_f64(seconds).map_err(|_| invalid())?;
             let deadline = Instant::now().checked_add(duration).ok_or_else(invalid)?;
-            timed_interrupt.run_until(deadline, || {
+            timed_interrupt.run_script_deadline(deadline, || {
                 scoped_call::call::<MultiValue>(lua, &callback, ())
             })
         })?,

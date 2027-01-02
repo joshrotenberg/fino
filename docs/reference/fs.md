@@ -10,6 +10,8 @@ local fs = require("@fino/fs")
 
 Every function takes the script's `ctx` first. Paths are text. A relative path starts at the current working directory. When an operation fails, the function raises an error that names the function, the path and the reason from the operating system. Use `pcall` to handle it. File contents are Luau strings, which can hold any bytes.
 
+After a script caught a Ctrl-C the functions here still work, so it can remove its own files. [Clean-up](task.md) has the one rule they follow, also for deadlines. `watch.next` is the one that waits.
+
 - [`fs.read`](#fsread): Returns the whole contents of a file as a string.
 - [`fs.read_bounded`](#fsread_bounded): Returns the whole contents of a file, and raises when the file has more than `maxBytes` bytes.
 - [`fs.read_lines`](#fsread_lines): Reads a whole file and returns an array of its lines without their line endings.

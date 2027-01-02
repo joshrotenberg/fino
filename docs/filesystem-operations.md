@@ -214,7 +214,7 @@ fs.rmdir(ctx, "scratch/reports", {recursive = true})
 
 `fs.rmdir(ctx, path, options?)` removes an empty directory by default. Set `recursive = true` to remove a directory and its contents. A missing directory or a regular file raises in either mode. The path must name a directory and may have trailing separators. The disk provider rejects roots, a final `.` or `..`, and symlinks at the destination, including ones with trailing separators. Recursive removal unlinks symlinks inside the tree and preserves their targets. The OS resolves the path leading up to the destination. A recursive removal that encounters a filesystem error may already have removed some entries.
 
-The disk provider checks for an interrupt before starting and performs the removal synchronously. Embedded callers can use the disk provider or supply `rmdir(path, options?)` on their own `ctx.fs` table. The wrapper accepts the narrow `RmdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_rmdir.rs)
+The disk provider checks for an interruption before it starts and performs the removal synchronously, without stopping part way. A Ctrl-C that the script already caught does not stop the call: see [clean-up](reference/task.md). Embedded callers can use the disk provider or supply `rmdir(path, options?)` on their own `ctx.fs` table. The wrapper accepts the narrow `RmdirContext`. [Provider types](../crates/fino/stdlib/fs-types.luau) · [CLI and embedding tests](../crates/fino/tests/filesystem_rmdir.rs)
 
 ## Directory walking
 

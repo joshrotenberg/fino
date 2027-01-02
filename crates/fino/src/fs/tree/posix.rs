@@ -40,7 +40,7 @@ pub(in crate::fs) fn copy_dir(
         ))
     };
     let fd_failure = |error: rustix::io::Errno| failure(error.into());
-    InterruptHandle::check_active()?;
+    InterruptHandle::check_cleanup_active()?;
     let (source_dir, destination) = prepare(source, destination, overwrite).map_err(failure)?;
     let parent = destination
         .parent()
@@ -62,7 +62,7 @@ pub(in crate::fs) fn copy_dir(
     }];
     let mut directory_modes = Vec::new();
     while let Some(directory) = stack.last_mut() {
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         let Some(entry) = directory.source.next() else {
             let finished = stack.pop().expect("visited directory");
             let mode = Mode::from_raw_mode(finished.stat.st_mode).bits() & 0o777;
@@ -145,16 +145,16 @@ pub(in crate::fs) fn copy_dir(
     let mut changed = 0;
     let result = (|| {
         for (directory, mode) in &directory_modes {
-            InterruptHandle::check_active()?;
+            InterruptHandle::check_cleanup_active()?;
             fs::set_permissions(directory, fs::Permissions::from_mode(*mode)).map_err(failure)?;
             changed += 1;
         }
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         match rename::rename_noreplace(&staged, &destination) {
             Ok(()) => Ok(false),
             Err(error) if overwrite && error.kind() == io::ErrorKind::AlreadyExists => {
                 validate_replacement(source, &source_stat, &destination).map_err(failure)?;
-                InterruptHandle::check_active()?;
+                InterruptHandle::check_cleanup_active()?;
                 fd::renameat_with(CWD, &staged, CWD, &destination, fd::RenameFlags::EXCHANGE)
                     .map_err(fd_failure)?;
                 Ok(true)

@@ -32,7 +32,7 @@ pub fn bounded_file_reader<R: Read>(
             }
             _ => return Err(invalid()),
         };
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         let reader = open(&path).map_err(|e| path_error("fs.read_bounded", &path, e))?;
         let bytes = read_bytes(reader, &path, limit, MAX_STRING_BYTES)?;
         lua.create_string(bytes)
@@ -48,6 +48,7 @@ const DIRECT_READ_BYTES: usize = 1024 * 1024;
 pub(super) fn whole_file_reader(lua: &Lua) -> mlua::Result<Function> {
     lua.create_function(|lua, value: Value| {
         let path = path_string(&value, "fs.read")?;
+        crate::InterruptHandle::check_cleanup_active()?;
         let failure = |error| path_error("fs.read", &path, error);
         let mut file = File::open(path.as_ref()).map_err(failure)?;
         let size = file
@@ -146,11 +147,11 @@ fn read_bytes(
     let mut bytes = Vec::new();
     let mut chunk = [0; 32 * 1024];
     loop {
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         let remaining = limit - bytes.len();
         let requested = remaining.saturating_add(1).min(chunk.len());
         let read = reader.read(&mut chunk[..requested]);
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         let count = match read {
             Ok(0) => break,
             Ok(count) => count,

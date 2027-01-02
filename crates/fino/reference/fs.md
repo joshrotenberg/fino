@@ -2,6 +2,8 @@ Read, write, copy, move, find and watch files and directories.
 
 Every function takes the script's `ctx` first. Paths are text. A relative path starts at the current working directory. When an operation fails, the function raises an error that names the function, the path and the reason from the operating system. Use `pcall` to handle it. File contents are Luau strings, which can hold any bytes.
 
+After a script caught a Ctrl-C the functions here still work, so it can remove its own files. [Clean-up](task.md) has the one rule they follow, also for deadlines. `watch.next` is the one that waits.
+
 ## read
 
 Returns the whole contents of a file as a string. It has no size limit of its own, so use `fs.read_bounded` for input that you do not trust. Raises when the file is missing or cannot be read.
