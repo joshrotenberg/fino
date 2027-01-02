@@ -319,6 +319,10 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
                 .map_err(|error| path_error("fs.write_new", &path, error))
         })?,
     )?;
+    provider.raw_set(
+        "sha256_file",
+        lua.create_function(crate::hash::sha256_file)?,
+    )?;
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
     provider.raw_set("remove_file", lua.create_function(remove_file)?)?;

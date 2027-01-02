@@ -29,7 +29,7 @@ stdout = """
 "photos/a.bin" = { base64 = "AP8K" }
 "photos/b.bin" = { base64 = "AP8K" }
 
-# hash.sha256 takes at most 16 MiB, and these files have 2 bytes more.
+# These files have 2 bytes more than the 16 MiB that hash.sha256 takes.
 [[case]]
 name = "files over 16 MiB"
 args = ["disk"]

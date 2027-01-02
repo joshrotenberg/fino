@@ -67,16 +67,14 @@ status = 2
 stderr = "dist{sep}SHA256SUMS is empty\n"
 
 [[case]]
-name = "goes on after a file that is too large"
+name = "verifies a file over 16 MiB"
 args = ["--check", "dist"]
-stdout = "a.bin: TOO LARGE (over 16 MiB)\nb.txt: OK\n"
-status = 1
-stderr = "1 of 2 files do not match dist{sep}SHA256SUMS\n"
+stdout = "a.bin: OK\nb.txt: OK\n"
 [case.files]
 "dist/a.bin" = { repeat = "0123456789abcdef", times = 1048577 }
 "dist/b.txt" = "abc"
 "dist/SHA256SUMS" = """
-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.bin
+4d92bf8150f801a289b071a8770e08973bd0d140b565e5bafb3286865c917718  a.bin
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  b.txt
 """
 

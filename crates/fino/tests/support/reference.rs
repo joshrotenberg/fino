@@ -2343,7 +2343,9 @@ pub fn build() -> Reference {
     let mut index = [String::new(), String::new()];
     let mut specs: Vec<_> = declarations.modules.keys().cloned().collect();
     // Only `@fino/task` can require these two, so they have no page.
-    specs.retain(|spec| spec != "@fino/task-core" && spec != "@fino/task-channel");
+    specs.retain(|spec| {
+        spec != "@fino/task-core" && spec != "@fino/task-channel" && spec != "@fino/hash-core"
+    });
     // Fino's own modules first, in name order.
     specs.sort_by_key(|spec| (!spec.starts_with("@fino/"), spec.clone()));
     for spec in &specs {

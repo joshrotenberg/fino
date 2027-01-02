@@ -1,5 +1,7 @@
 use std::{fs, path::Path, process::Command};
 
+use sha2::{Digest, Sha256};
+
 use fino::{
     Entry, InterruptHandle, Interrupted,
     mlua::{self, Function, Lua, Value},
@@ -90,6 +92,165 @@ fn checker_exposes_a_read_only_string_to_string_function() -> std::io::Result<()
         fs::write(&path, format!("{prefix}{bad}"))?;
         let err = fino::check_file(&path).unwrap_err();
         assert!(err.contains("TypeError") && err.contains(bad), "{err}");
+    }
+    Ok(())
+}
+
+/// A script in a new directory, run by `fino` with that as its directory.
+fn run_script(body: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let source = format!(
+        r#"-- fino: script
+local fs = require("@fino/fs")
+local hash = require("@fino/hash")
+local host = require("@fino/host")
+local ctx = host.arguments(...)
+local function fails(message, ...)
+    local ok, error = pcall(...)
+    assert(not ok, "expected an error")
+    assert(string.find(tostring(error), message, 1, true), tostring(error))
+end
+{body}
+"#
+    );
+    fs::write(temp.path().join("main.luau"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .arg("main.luau")
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn files_and_pieces_give_the_digest_of_the_whole() {
+    // The sizes around a block of SHA-256, a chunk of the reader, and a file
+    // above the limit of `sha256`.
+    let sizes = [0, 1, 63, 64, 65, 65535, 65536, 65537, 196_615, 20 << 20];
+    let byte = |index: usize| (index % 251) as u8;
+    let expected: Vec<String> = sizes
+        .iter()
+        .map(|&size| {
+            let bytes: Vec<u8> = (0..size).map(byte).collect();
+            format!("{{{size}, \"{:x}\"}}", Sha256::digest(bytes))
+        })
+        .collect();
+    run_script(&format!(
+        r#"
+local run = {{}}
+for index = 0, 250 do run[index + 1] = string.char(index) end
+local cycle = table.concat(run)
+for _, case in {{{}}} do
+    local size, expected = case[1], case[2]
+    local bytes = string.sub(string.rep(cycle, size // 251 + 1), 1, size)
+    fs.write(ctx, "data.bin", bytes)
+    assert(hash.sha256_file(ctx, "data.bin") == expected, `file of {{size}}`)
+    for _, piece in {{1, 63, 64, 65, 65537, 17 * 1024 * 1024 + 1}} do
+        if size // piece < 100000 then
+            local hasher = hash.sha256_hasher()
+            hasher.update("")
+            for first = 1, size, piece do
+                hasher.update(string.sub(bytes, first, first + piece - 1))
+            end
+            assert(hasher.finish() == expected, `{{size}} in pieces of {{piece}}`)
+        end
+    end
+end
+-- The vectors of FIPS 180-2.
+local hasher = hash.sha256_hasher()
+hasher.update("abcdbcdecdefdefgefghfghighij")
+hasher.update("hijkijkljklmklmnlmnomnopnopq")
+assert(hasher.finish() == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+local million = hash.sha256_hasher()
+for _ = 1, 1000 do million.update(string.rep("a", 1000)) end
+assert(million.finish() == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+"#,
+        expected.join(", ")
+    ));
+}
+
+#[test]
+fn errors_name_the_function_and_leave_a_hasher_usable() {
+    run_script(
+        r#"
+fails('hash.sha256_file "missing": ', hash.sha256_file, ctx, "missing")
+fails('hash.sha256_file ".": is a directory', hash.sha256_file, ctx, ".")
+fails("hash.sha256_file", hash.sha256_file, ctx, 42)
+fails("hash.sha256_file: the first argument has no 'fs'", hash.sha256_file, {}, "a")
+fails("hash.sha256_file: the first argument must be the script context (ctx), got string", hash.sha256_file, "a")
+fails("hash.sha256_file: host does not provide fs.sha256_file", hash.sha256_file, {fs = {}}, "a")
+assert(hash.sha256_file({fs = {sha256_file = function(path) return "digest of " .. path end}}, "a") == "digest of a")
+
+local hasher = hash.sha256_hasher()
+hasher.update("a")
+for _, value in {42, buffer.create(1), {}} do
+    fails("hasher.update expects a byte string", hasher.update, value)
+end
+hasher.update("bc")
+assert(hasher.finish() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+fails("hasher.finish: the hasher has already finished", hasher.finish)
+fails("hasher.update: the hasher has already finished", hasher.update, "x")
+assert(table.isfrozen(hasher) and table.isfrozen(hash))
+fails("unknown standard module", require, "@fino/hash-core")
+"#,
+    );
+}
+
+#[test]
+fn an_embedded_vm_hashes_in_pieces_and_stops_when_interrupted() -> mlua::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("module.luau");
+    fs::write(&path, "return require('@fino/hash')")?;
+    let lua = Lua::new();
+    let module = fino::load_module(&lua, &path)?;
+    let new: Function = module.raw_get("sha256_hasher")?;
+    let hasher: mlua::Table = new.call(())?;
+    let update: Function = hasher.raw_get("update")?;
+    let finish: Function = hasher.raw_get("finish")?;
+    let interrupt = InterruptHandle::default();
+    let err = interrupt
+        .run(|| {
+            assert!(interrupt.request());
+            for function in [&new, &update, &finish] {
+                let error = function.call::<Value>("abc").unwrap_err();
+                assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+            }
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(err.downcast_ref::<Interrupted>().is_some(), "{err}");
+    // Nothing was hashed or finished while interrupted.
+    update.call::<()>("abc")?;
+    assert_eq!(
+        finish.call::<String>(())?,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    Ok(())
+}
+
+#[test]
+fn checker_knows_the_hasher_and_the_file_function() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("types.luau");
+    let prefix = "--!strict\n-- fino: script\nlocal hash = require('@fino/hash')\n\
+                  local ctx = require('@fino/host').arguments(...)\n";
+    fs::write(
+        &path,
+        format!(
+            "{prefix}local s: string = hash.sha256_file(ctx, 'a')\n\
+             local h = hash.sha256_hasher()\nh.update(s)\nlocal t: string = h.finish()\nprint(t)"
+        ),
+    )?;
+    fino::check_file(&path).unwrap();
+    for bad in [
+        "hash.sha256_file('a')",
+        "hash.sha256_file(ctx, 1)",
+        "hash.sha256_hasher().update(1)",
+        "local n: number = hash.sha256_hasher().finish()",
+    ] {
+        fs::write(&path, format!("{prefix}{bad}"))?;
+        let err = fino::check_file(&path).unwrap_err();
+        assert!(err.contains("TypeError"), "{bad}: {err}");
     }
     Ok(())
 }

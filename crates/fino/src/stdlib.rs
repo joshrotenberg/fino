@@ -198,6 +198,7 @@ pub(crate) enum Module {
     Base64,
     Gzip,
     Hash,
+    HashCore,
 }
 
 impl Module {
@@ -242,6 +243,7 @@ impl Module {
             "@fino/base64" => Some(Self::Base64),
             "@fino/gzip" => Some(Self::Gzip),
             "@fino/hash" => Some(Self::Hash),
+            "@fino/hash-core" => Some(Self::HashCore),
             _ => None,
         }
     }
@@ -253,6 +255,7 @@ impl Module {
         match self {
             Self::TaskCore => !task && *importer != ModuleId::Standard(Self::TaskChannel),
             Self::TaskChannel => !task,
+            Self::HashCore => *importer != ModuleId::Standard(Self::Hash),
             _ => false,
         }
     }
@@ -298,6 +301,7 @@ impl Module {
             Self::Base64 => "@fino/base64.luau",
             Self::Gzip => "@fino/gzip.luau",
             Self::Hash => "@fino/hash.luau",
+            Self::HashCore => "@fino/hash-core.luau",
         }
     }
 
@@ -317,7 +321,7 @@ impl Module {
             Self::Time => Some(NativeModule::Time),
             Self::Base64 => Some(NativeModule::Base64),
             Self::Gzip => Some(NativeModule::Gzip),
-            Self::Hash => Some(NativeModule::Hash),
+            Self::HashCore => Some(NativeModule::Hash),
             _ => None,
         }
     }
@@ -386,6 +390,7 @@ impl Module {
             Self::Base64 => include_str!("../stdlib/base64.luau"),
             Self::Gzip => include_str!("../stdlib/gzip.luau"),
             Self::Hash => include_str!("../stdlib/hash.luau"),
+            Self::HashCore => include_str!("../stdlib/hash-core.luau"),
         }
     }
 }

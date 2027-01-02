@@ -254,12 +254,16 @@ impl Analyzer {
                     format!("cannot parse module: {}", error.error_message()),
                 )
             })?;
-        // These two as files can import what only they may. The runner and the
+        // These as files can import what only they may. The runner and the
         // bundler still refuse it there.
-        let private = [stdlib::Module::Task, stdlib::Module::TaskChannel]
-            .into_iter()
-            .find(|module| module.source() == text)
-            .map(ModuleId::Standard);
+        let private = [
+            stdlib::Module::Task,
+            stdlib::Module::TaskChannel,
+            stdlib::Module::Hash,
+        ]
+        .into_iter()
+        .find(|module| module.source() == text)
+        .map(ModuleId::Standard);
         let importer = private.as_ref().unwrap_or(module_id);
         for site in imports {
             let site = site.map_err(|(span, message)| diagnostic("ImportError", span, message))?;

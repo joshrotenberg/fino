@@ -8,9 +8,12 @@ Compute SHA-256 digests.
 local hash = require("@fino/hash")
 ```
 
-SHA-256 is the only algorithm. The module hashes one whole string of up to 16 MiB. There is no streaming form, so it cannot hash larger data in parts.
+SHA-256 is the only algorithm. `sha256` hashes one string of up to 16 MiB. `sha256_file` hashes a file of any size, and `sha256_hasher` takes data in pieces. Neither holds the whole of it in memory.
 
 - [`hash.sha256`](#hashsha256): Returns the SHA-256 digest of `bytes` as 64 lowercase hexadecimal characters.
+- [`hash.sha256_file`](#hashsha256_file): Returns the SHA-256 digest of the file at `path` as 64 lowercase hexadecimal characters.
+- [`hash.sha256_hasher`](#hashsha256_hasher): Returns a new hasher.
+- Types: [`Hasher`](#type-hasher)
 
 ## hash.sha256
 
@@ -45,7 +48,19 @@ false
 false	hash.sha256: input exceeds 16 MiB
 ```
 
-To check a file, read it and compare the digest with the expected one. Digests from other tools can have uppercase letters, so change them to lowercase first.
+For more data than this, use `sha256_file` or `sha256_hasher`.
+
+## hash.sha256_file
+
+```luau
+hash.sha256_file(ctx: FileContext, path: string): string
+```
+
+Returns the SHA-256 digest of the file at `path` as 64 lowercase hexadecimal characters. The file can have any size, because it is read in pieces of 64 KiB. Other tasks of a scope wait while it reads.
+
+Raises when the file cannot be opened or read, with the function and the path in the message, and for a directory. Raises too when the context has no `fs`, or when its host does not provide `fs.sha256_file`.
+
+To check a file, compare its digest with the expected one. Digests from other tools can have uppercase letters, so change them to lowercase first.
 
 File `release.txt`:
 
@@ -58,14 +73,12 @@ Example:
 ```luau
 --!strict
 -- fino: script
-local fs = require("@fino/fs")
 local hash = require("@fino/hash")
 local host = require("@fino/host")
 local ctx = host.arguments(...)
 
 local expected = "BFB4DE38D9BD561FDE702E0A07CF2A877DCA750435A89FEB499C3F3D5F782AA7"
-local contents = fs.read_bounded(ctx, "release.txt", 16 * 1024 * 1024)
-print(hash.sha256(contents) == string.lower(expected))
+print(hash.sha256_file(ctx, "release.txt") == string.lower(expected))
 ```
 
 Output:
@@ -73,3 +86,50 @@ Output:
 ```text
 true
 ```
+
+## hash.sha256_hasher
+
+```luau
+hash.sha256_hasher(): Hasher
+```
+
+Returns a new hasher. Call `update` for each piece of the data, in order, and then `finish` for the digest. The digest is the one that `sha256` gives for the pieces joined.
+
+Use it for data that arrives in parts, such as the chunks of a response or the output of a program.
+
+Example:
+
+```luau
+--!strict
+local hash = require("@fino/hash")
+
+local hasher = hash.sha256_hasher()
+hasher.update("a")
+hasher.update("bc")
+print(hasher.finish() == hash.sha256("abc"))
+print(pcall(hasher.update, "d"))
+```
+
+Output:
+
+```text
+true
+false	hasher.update: the hasher has already finished
+```
+
+## Types
+
+### type Hasher
+
+A hash in progress. Call its functions with a dot.
+
+Type name in a script: `hash.Hasher`.
+
+- `read Hasher.update(bytes: string): ()`: adds `bytes` to the data. The string can have any size and hold any bytes. It raises for a value that is not a string, and after `finish`.
+- `read Hasher.finish(): string`: returns the digest of all the pieces as 64 lowercase hexadecimal characters. It works once, and raises when called again.
+
+## Context types
+
+`ctx` is the first value from `host.arguments(...)`. It satisfies all of these types. A program that embeds Fino can pass a table with only the listed parts.
+
+- `FileContext`: `ctx.fs.sha256_file`

@@ -46,7 +46,7 @@ Two more rules are proposed:
 | `@fino/env` | Luau and Rust | Rust's standard library | Reads the process environment | Stays |
 | `@fino/fs` | Luau and Rust | `glob`, `notify`, `rustix`, `tempfile` | System calls. Line reading and walking are Luau | Stays |
 | `@fino/gzip` | Rust | `flate2` | The crate covers the edge cases | Stays |
-| `@fino/hash` | Rust | `sha2` | The crate is fast and tested | Stays |
+| `@fino/hash` | Luau and Rust | `sha2` | The crate is fast and tested | Stays |
 | `@fino/host` | Rust | | Types the context and arguments of a script | Stays |
 | `@fino/http` | Luau and Rust | `httparse`, `hyper`, `mio`, `rustls`, `tokio`, `tokio-tungstenite` | Sockets and TLS. The server loop is Fino's own | Stays |
 | `@fino/io` | Luau and Rust | `rustix` | Standard input, output and error | Stays |
@@ -77,6 +77,7 @@ Other modules import the `-types` modules as well.
 | `@fino/fs-types` | Luau | `@fino/fs` | Stays. Scripts use it to name types |
 | `@fino/fs-walk` | Luau | `@fino/fs` | Moves out of reach of scripts, after `@fino/fs` exports a type for what `fs.walk` returns |
 | `@fino/fs-watch` | Luau | `@fino/fs` | Moves out of reach of scripts, after `@fino/fs` exports its `Watch` type |
+| `@fino/hash-core` | Rust | `@fino/hash` | Stays. Scripts already cannot import it |
 | `@fino/io-types` | Luau | `@fino/io` | Stays. Scripts use it to name types |
 | `@fino/path-types` | Luau | `@fino/path` | Stays. Scripts use it to name types |
 | `@fino/sse-parser` | Rust | `@fino/sse` | Moves out of reach of scripts |
