@@ -2494,3 +2494,104 @@ fn full_text_tables_open_no_pragma_function_or_internal_table_to_a_script()
     })?;
     Ok(())
 }
+
+/// Temporary, for #415: measures the lock wait on the Windows job. It always
+/// panics so that the job shows what it printed. Remove before review.
+#[cfg(windows)]
+#[test]
+fn temporary_measurement_of_the_lock_wait() -> Result<(), Box<dyn std::error::Error>> {
+    const HELD: Duration = Duration::from_millis(300);
+    const PARTS: [&str; 10] = [
+        "release began",
+        "release finished",
+        "database opened",
+        "transaction began",
+        "call returned",
+        "sleep (start to release began)",
+        "commit (release began to finished)",
+        "open (start to database opened)",
+        "wait (release finished to transaction began)",
+        "rest (transaction began to call returned)",
+    ];
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let work = lua
+        .load(
+            r#"
+        local ctx, path, opened, began = ...
+        return ctx.sqlite.with_open(path, function(db)
+            opened()
+            return db:transaction(function(tx)
+                began()
+                local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
+                tx:execute("INSERT INTO visits VALUES ('script', ?1)", {seen})
+                return seen
+            end, {mode = "immediate"})
+        end)
+    "#,
+        )
+        .into_function()?;
+    let mark = |slot: &Arc<OnceLock<Instant>>| {
+        let slot = Arc::clone(slot);
+        lua.create_function(move |_, ()| {
+            slot.set(Instant::now()).unwrap();
+            Ok(())
+        })
+    };
+
+    let mut slowest = [[Duration::ZERO; PARTS.len()]; 2];
+    let deadline = Instant::now() + Duration::from_secs(50);
+    'runs: for run in 0..40 {
+        for (mode, journal) in ["DELETE", "WAL"].into_iter().enumerate() {
+            if Instant::now() > deadline {
+                println!("stopped for time before run {run} {journal}");
+                break 'runs;
+            }
+            let root = tempfile::tempdir()?;
+            let disk = visits_database(root.path(), journal)?;
+            let (opened, began) = (Arc::default(), Arc::default());
+            let (mark_opened, mark_began) = (mark(&opened)?, mark(&began)?);
+            let holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
+
+            let released = release_after(holder, HELD);
+            let started = Instant::now();
+            let seen: fino::mlua::Result<i64> =
+                work.call((&ctx, disk.to_str().unwrap(), mark_opened, mark_began));
+            let returned = started.elapsed();
+            let (releasing, done) = released.join().unwrap();
+
+            let at = |time: Instant| time.duration_since(started);
+            let releasing = at(releasing);
+            let done = at(done);
+            // A call that failed can have no time for these two.
+            let opened = opened.get().map_or(Duration::ZERO, |&time| at(time));
+            let began = began.get().map_or(Duration::ZERO, |&time| at(time));
+            let parts = [
+                releasing,
+                done,
+                opened,
+                began,
+                returned,
+                releasing,
+                done.saturating_sub(releasing),
+                opened,
+                began.saturating_sub(done),
+                returned.saturating_sub(began),
+            ];
+            println!(
+                "run {run} {journal}: release began {releasing:?}, release finished {done:?}, \
+                 database opened {opened:?}, transaction began {began:?}, \
+                 call returned {returned:?}, {seen:?}"
+            );
+            for (worst, part) in slowest[mode].iter_mut().zip(parts) {
+                *worst = (*worst).max(part);
+            }
+        }
+    }
+    for (journal, worst) in ["DELETE", "WAL"].into_iter().zip(slowest) {
+        for (name, time) in PARTS.iter().zip(worst) {
+            println!("slowest {journal} {name}: {time:?}");
+        }
+    }
+    panic!("temporary measurement for #415: the times are above");
+}
