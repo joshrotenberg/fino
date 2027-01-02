@@ -465,8 +465,9 @@ fn split_payload(payload: &[u8]) -> mlua::Result<(Manifest, &[u8])> {
 }
 
 /// Compile a bundled module. `shipped` is the text of a module that ships with
-/// the runner, which a VM can ask to run without native code. `taro_lines` is
-/// the field of [`Module`].
+/// the runner, which a VM can ask to run without native code. In a source
+/// payload it is also the text in `content`, so a VM that asked for prebuilt
+/// bytecode loads that of the text. `taro_lines` is the field of [`Module`].
 fn load_module_chunk(
     lua: &Lua,
     content: &[u8],
@@ -477,11 +478,26 @@ fn load_module_chunk(
     taro_lines: &[i32],
 ) -> mlua::Result<Function> {
     let _interpreted = shipped.and_then(|source| stdlib::interpreting(lua, source));
-    let chunk = lua.load(content).set_mode(mode).set_name(name);
-    let function = modules::load_chunk(lua, chunk, environment)
-        .map_err(|error| taro::load_error(error, &name[1..], taro_lines))?;
+    let load = |content: &[u8], mode: ChunkMode| {
+        let chunk = lua.load(content).set_mode(mode).set_name(name);
+        modules::load_chunk(lua, chunk, environment)
+    };
+    let function = match shipped.filter(|_| mode == ChunkMode::Text) {
+        Some(source) => stdlib::load_prebuilt(prebuilt(lua, &name[1..], source), source, load),
+        None => load(content, mode),
+    }
+    .map_err(|error| taro::load_error(error, &name[1..], taro_lines))?;
     taro::remap(lua, &function, taro_lines)?;
     Ok(function)
+}
+
+/// The bytecode to load for the module `name` of a source payload, where `lua`
+/// asked for it and `source` is the text that the build compiled under that name.
+fn prebuilt(lua: &Lua, name: &str, source: &str) -> Option<&'static [u8]> {
+    match name.strip_suffix(".luau").and_then(stdlib::Module::named) {
+        Some(module) => stdlib::prebuilt(lua, module, source),
+        None => taro::library_bytecode(name, source).filter(|_| stdlib::uses_prebuilt(lua)),
+    }
 }
 
 /// With `run_args`, an unmarked Luau entry runs with them as its `...`.
@@ -768,6 +784,66 @@ mod tests {
             let mark: Option<bool> = marked.raw_get(environment)?;
             assert_eq!(mark.unwrap_or(false), expected, "{name}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_source_bundle_loads_bytecode_for_the_shipped_text_alone() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let entry = dir.path().join("main.luau");
+        fs::create_dir(dir.path().join("@fino"))?;
+        fs::write(
+            dir.path().join("@fino").join("path.luau"),
+            "local function own() return 'own text' end\nreturn {join = own}",
+        )?;
+        fs::write(
+            &entry,
+            r#"local array = require("@fino/array")
+            local test = require("@taro/test")
+            local own = require("./@fino/path")
+            local function failing() error("from the callback") end
+            return {
+                names = function()
+                    return {debug.info(array.map, "n"), debug.info(test.eq, "n"), debug.info(own.join, "n")}
+                end,
+                own = own.join,
+                through = function() return select(2, xpcall(array.map, debug.traceback, failing, {1})) end,
+                library = function() return select(2, xpcall(test.eq, debug.traceback, 1, 2, "two")) end,
+            }"#,
+        )?;
+        let built = build(&entry, false).unwrap();
+        dir.close()?;
+        // A compiler without debug information gives the functions that it
+        // compiles no names. Those from the build's bytecode have theirs.
+        let load = |opted_in: bool, debug_level: u8| -> mlua::Result<(Lua, Table)> {
+            let lua = Lua::new();
+            lua.set_compiler(stdlib::standard_module_compiler().set_debug_level(debug_level));
+            if opted_in {
+                stdlib::use_prebuilt_standard_modules(&lua);
+            }
+            // SAFETY: The payload came directly from this runner's compiler.
+            let exports = unsafe { super::load(&lua, &built.payload)? }.exports;
+            Ok((lua, exports))
+        };
+        for (opted_in, expected) in [(true, ["map", "eq", ""]), (false, ["", "", ""])] {
+            let (_lua, exports) = load(opted_in, 0)?;
+            let names: Vec<String> = exports.get::<Function>("names")?.call(())?;
+            assert_eq!(names, expected, "opted in: {opted_in}");
+            let own: String = exports.get::<Function>("own")?.call(())?;
+            assert_eq!(own, "own text", "opted in: {opted_in}");
+        }
+        // With the compiler of `fino`, both ways report the same.
+        let [compiled, prebuilt] = [false, true].map(|opted_in| {
+            let (_lua, exports) = load(opted_in, 1).unwrap();
+            ["through", "library"].map(|name| {
+                let function: Function = exports.get(name).unwrap();
+                function.call::<String>(()).unwrap()
+            })
+        });
+        assert_eq!(prebuilt, compiled);
+        let [through, library] = compiled;
+        assert!(through.contains("@fino/array.luau:"), "{through}");
+        assert!(library.contains("@taro/test.taro:"), "{library}");
         Ok(())
     }
 
