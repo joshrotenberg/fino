@@ -32,7 +32,7 @@ RUST_ARCHIVES = {
     ("rustc", "x86_64-unknown-linux-gnu"): "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
 }
 AUDITED_REVISION = "1baf864b748154f34475f287b2e5d98dc124983f"
-LOCK_SHA256 = "d4dfc1ce5606aea00c96db8cc6bd4986ee81f92653175662bb8fa8886c8ac224"
+LOCK_SHA256 = "65d886551442286df6ee1572469523052264299c57812ebb9e7f4481f468f2e5"
 # The Cargo package to describe and the arguments that select it.
 RELEASE = ("fino", ["--features", "mcp,sqlite"])
 TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu"}
