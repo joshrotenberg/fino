@@ -140,11 +140,16 @@ impl InterruptHandle {
         let state = handle.0.active.load(Ordering::Acquire);
         #[cfg(test)]
         tests::run_before_take();
-        // Taken also when the host is ending, so the hook does not raise the
-        // same request again inside a shipped module.
-        let taken = handle.take_pending(state);
-        // Read again: an ending host can have arrived since the first read.
-        if taken || handle.is_ending() {
+        let mut raise = handle.take_pending(state);
+        // Read again: an ending host can have arrived since the first read. A
+        // request that came with it is taken too, so the hook does not raise
+        // it again inside a shipped module.
+        let state = handle.0.active.load(Ordering::Acquire);
+        if state & ENDING != 0 {
+            handle.take_pending(state);
+            raise = true;
+        }
+        if raise {
             return Err(mlua::Error::external(Interrupted));
         }
         Self::check_deadline(false)
@@ -949,6 +954,11 @@ mod tests {
         }
     }
 
+    /// The deliveries the script has taken. The lock is not held for an assert.
+    fn taken(handle: &InterruptHandle) -> u64 {
+        handle.0.owner.lock().unwrap().taken
+    }
+
     /// The clean-up check, with a `request_end` that lands after it has read
     /// the state.
     fn check_with_an_ending_in_between(handle: &InterruptHandle) -> mlua::Result<()> {
@@ -965,19 +975,30 @@ mod tests {
             assert!(check_with_an_ending_in_between(&handle).is_err());
             // The request is taken, and counted once.
             assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
-            assert_eq!(handle.0.owner.lock().unwrap().taken, 1);
+            assert_eq!(taken(&handle), 1);
             Ok(())
         });
     }
 
     #[test]
     fn an_ending_after_the_state_was_read_stops_the_check() {
+        // Nothing is pending at the read, and the ending brings a request. It
+        // is taken and counted, so no hook raises it again.
+        let handle = InterruptHandle::default();
+        let _ = handle.run(|| {
+            assert!(check_with_an_ending_in_between(&handle).is_err());
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            assert_eq!(taken(&handle), 1);
+            Ok(())
+        });
+        // Nor is one left when the script had an earlier request already.
         let handle = InterruptHandle::default();
         let _ = handle.run(|| {
             assert!(handle.request());
             assert!(InterruptHandle::check_cleanup_active().is_err());
             InterruptHandle::check_cleanup_active()?;
             assert!(check_with_an_ending_in_between(&handle).is_err());
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
             Ok(())
         });
     }

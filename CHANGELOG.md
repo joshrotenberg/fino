@@ -13,9 +13,9 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 ### Changed
 
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
-- After a script catches a Ctrl-C, or an `InterruptHandle::request` from a Rust host, every function in `fs` works, not only `fs.read` and `fs.write`, so the script can remove its own files. A loop that catches the error of each `fs` call now goes on after the first Ctrl-C. [Clean-up](docs/reference/task.md)
+- **Breaking:** `fs.read`, `fs.write`, `fs.metadata` and `fs.list` now raise, as the other `fs` functions do, inside an expired `task.with_timeout`, where a script could catch the deadline and still use them. Put that work after the `with_timeout` call. They also raise for an interruption that the script has not received.
+- **Breaking:** after a script catches a Ctrl-C, or an `InterruptHandle::request` from a Rust host, every function in `fs` works, not only `fs.read` and `fs.write`, so the script can remove its own files. A loop that catches the error of each `fs` call now goes on with its work after the first Ctrl-C. Put one `pcall` around the whole loop, or leave the loop at the first error, so that the Ctrl-C ends it. [Clean-up](docs/reference/task.md)
 - `task.with_timeout` runs after a caught Ctrl-C, so a script can bound its clean-up.
-- `fs.read`, `fs.write`, `fs.metadata` and `fs.list` now raise, as the other `fs` functions do, inside an expired deadline and for an interruption that the script has not received.
 
 ## 0.1.0 - 2027-01-01
 
