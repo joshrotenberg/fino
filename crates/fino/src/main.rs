@@ -86,7 +86,7 @@ fn main() -> ExitCode {
 fn run_cli() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
-        Err(e) if cli_stdout::is_closed(&*e) && !terminated() => {
+        Err(e) if cli_stdout::is_closed(&*e) && !terminated() && !interrupted() => {
             ExitCode::from(cli_stdout::CLOSED_STATUS)
         }
         Err(e) => {
@@ -105,9 +105,10 @@ fn run_cli() -> ExitCode {
             }
             if terminated() {
                 ExitCode::from(143)
-            } else if error
-                .and_then(mlua::Error::downcast_ref::<Interrupted>)
-                .is_some()
+            } else if interrupted()
+                || error
+                    .and_then(mlua::Error::downcast_ref::<Interrupted>)
+                    .is_some()
             {
                 ExitCode::from(130)
             } else {
@@ -500,6 +501,96 @@ fn note_termination(elapsed: Duration) -> bool {
     }
 }
 
+/// A SIGINT this soon after the first one of an operation is the same request
+/// sent twice, as `timeout -s INT` and a wrapper that forwards signals do.
+#[cfg(unix)]
+const INTERRUPT_REPEAT_MS: u64 = 100;
+
+/// When Ctrl-C first arrived, in milliseconds after `cli_interrupt`, plus one.
+static INTERRUPTED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether Ctrl-C arrived, in the current evaluation at a prompt. The status
+/// is then 130, whatever error the script ended with.
+fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed) != 0
+}
+
+/// Forget a Ctrl-C that a prompt has returned from, so it does not make the
+/// first one of the next evaluation final.
+fn clear_interrupted() {
+    INTERRUPTED.store(0, Ordering::Relaxed);
+}
+
+/// What a SIGINT is to the operation that is running.
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+enum CtrlC {
+    First,
+    /// The first one sent again.
+    Repeat,
+    Final,
+}
+
+/// `requested` says whether the operation is interrupted already, and `first`
+/// and `now` are times as `INTERRUPTED` records them. A recorded `first`
+/// counts also while the handler that recorded it has yet to post the
+/// request. A requested operation with a `first` of zero was interrupted by
+/// something other than Ctrl-C.
+#[cfg(unix)]
+fn classify(requested: bool, first: u64, now: u64) -> CtrlC {
+    if first == 0 && !requested {
+        CtrlC::First
+    } else if first != 0 && now.saturating_sub(first) < INTERRUPT_REPEAT_MS {
+        CtrlC::Repeat
+    } else {
+        CtrlC::Final
+    }
+}
+
+/// Record `now` as the time of a first Ctrl-C, in place of the time a handler
+/// read. Of the handlers that read the same time, one succeeds.
+#[cfg(unix)]
+fn claim(record: &AtomicU64, read: u64, now: u64) -> bool {
+    record
+        .compare_exchange(read, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+}
+
+/// The first Ctrl-C of an operation can be caught. A later one is final.
+/// Safe to call from a signal handler.
+#[cfg(unix)]
+fn note_interrupt(handle: &InterruptHandle, elapsed: Duration) {
+    let now = elapsed.as_millis() as u64 + 1;
+    // In this order: the time is recorded before the request, so a handler
+    // that finds the operation requested also finds the time, also when
+    // another thread handles the signal before it.
+    let requested = handle.is_requested();
+    let first = INTERRUPTED.load(Ordering::Relaxed);
+    match classify(requested, first, now) {
+        CtrlC::First => {
+            // Recorded before the VM is woken, so a script that fails at once
+            // still ends with this status. A handler that loses the claim has
+            // the same Ctrl-C as the one that won.
+            if claim(&INTERRUPTED, first, now) {
+                #[cfg(test)]
+                tests::between_record_and_request();
+                if !handle.request() {
+                    signal_hook::low_level::exit(130);
+                }
+            }
+        }
+        CtrlC::Repeat => {}
+        CtrlC::Final => {
+            if first == 0 {
+                INTERRUPTED.store(now, Ordering::Relaxed);
+            }
+            if !handle.request_end() {
+                signal_hook::low_level::exit(130);
+            }
+        }
+    }
+}
+
 /// Whether the parent process had this one ignore SIGTERM.
 #[cfg(unix)]
 fn ignores_sigterm() -> bool {
@@ -513,25 +604,25 @@ fn ignores_sigterm() -> bool {
 
 /// The one path for SIGINT and SIGTERM. Both interrupt the running operation,
 /// so its scopes release their resources and stop their children. With no
-/// operation there is nothing to release. A script cannot go on after SIGTERM,
-/// and a second one ends Fino even in a native call that does not return.
+/// operation there is nothing to release. A script can go on after one Ctrl-C,
+/// not after a later one or after SIGTERM. A second SIGTERM ends Fino even in
+/// a native call that does not return.
 fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {
     let interrupt = InterruptHandle::default();
     #[cfg(unix)]
     {
         use signal_hook::{consts, low_level};
 
+        let started = Instant::now();
         let handle = interrupt.clone();
-        // SAFETY: the handler only touches lock-free atomics or exits the process.
+        // SAFETY: the handler only touches lock-free atomics, reads the
+        // monotonic clock or exits the process.
         unsafe {
             low_level::register(consts::SIGINT, move || {
-                if !handle.request() {
-                    low_level::exit(130);
-                }
+                note_interrupt(&handle, started.elapsed())
             })
         }?;
         let handle = interrupt.clone();
-        let started = Instant::now();
         if !ignores_sigterm() {
             // SAFETY: as above, and it reads the monotonic clock. The guard
             // stops the children if this exits.
@@ -909,5 +1000,91 @@ fn entry_function(
             })?;
             Ok((function, Some(exports)))
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::*;
+
+    thread_local! {
+        static BETWEEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed between a first Ctrl-C's record and its request.
+    pub(super) fn between_record_and_request() {
+        if let Some(run) = BETWEEN.take() {
+            run();
+        }
+    }
+
+    // The only test that uses `INTERRUPTED`, which is one for the process.
+    #[test]
+    fn a_second_ctrl_c_is_final_before_the_first_is_posted() {
+        let interrupt = InterruptHandle::default();
+        let lua = Lua::new();
+        interrupt.install_vm_hook(&lua);
+        let went_on = Rc::new(Cell::new(false));
+        let press = lua
+            .create_function({
+                let interrupt = interrupt.clone();
+                move |_, ()| {
+                    let second = interrupt.clone();
+                    BETWEEN.set(Some(Box::new(move || {
+                        note_interrupt(&second, Duration::from_millis(150));
+                    })));
+                    note_interrupt(&interrupt, Duration::ZERO);
+                    Ok(())
+                }
+            })
+            .unwrap();
+        let mark = lua
+            .create_function({
+                let went_on = went_on.clone();
+                move |_, ()| {
+                    went_on.set(true);
+                    Ok(())
+                }
+            })
+            .unwrap();
+        lua.globals().set("press", press).unwrap();
+        lua.globals().set("mark", mark).unwrap();
+        clear_interrupted();
+        let ended = interrupt.run(|| {
+            // One Ctrl-C is caught by the `pcall`. A final one is raised again at
+            // the loop after it.
+            lua.load("pcall(function() press() for _ = 1, 9 do end end) for _ = 1, 9 do end mark()")
+                .exec()
+        });
+        clear_interrupted();
+        assert!(ended.is_err());
+        assert!(!went_on.get(), "a loop that catches both went on");
+    }
+
+    #[test]
+    fn a_ctrl_c_is_final_from_100_ms_after_the_first() {
+        assert_eq!(classify(false, 0, 1), CtrlC::First);
+        // Recorded and not yet posted: a later one is final all the same.
+        assert_eq!(classify(false, 1, 5000), CtrlC::Final);
+        assert_eq!(classify(false, 1, 101), CtrlC::Final);
+        // Recorded by a handler that has not posted the request yet.
+        assert_eq!(classify(false, 1, 1), CtrlC::Repeat);
+        assert_eq!(classify(false, 1, 100), CtrlC::Repeat);
+        assert_eq!(classify(true, 1, 1), CtrlC::Repeat);
+        assert_eq!(classify(true, 1, 100), CtrlC::Repeat);
+        assert_eq!(classify(true, 1, 101), CtrlC::Final);
+        // A handler that read the clock before the first one recorded it.
+        assert_eq!(classify(true, 7, 6), CtrlC::Repeat);
+        assert_eq!(classify(true, 0, 1), CtrlC::Final);
+    }
+
+    #[test]
+    fn one_of_two_handlers_that_read_the_same_time_claims_a_ctrl_c() {
+        let record = AtomicU64::new(0);
+        assert!(claim(&record, 0, 5));
+        assert!(!claim(&record, 0, 6));
+        assert_eq!(record.load(Ordering::Relaxed), 5);
     }
 }

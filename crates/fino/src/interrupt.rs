@@ -136,7 +136,8 @@ impl InterruptHandle {
 
     /// Like [`Self::request`], for a host that is about to end. The VM raises
     /// the interruption again at every later safepoint of the operation, so a
-    /// script that catches it in a loop stops too.
+    /// script that catches it in a loop stops too. The shipped modules are
+    /// left to restore their own state.
     pub fn request_end(&self) -> bool {
         self.post(REQUESTED | PENDING | ENDING)
     }
@@ -155,9 +156,18 @@ impl InterruptHandle {
         // ordering, or each side can miss the other's write.
         let mut state = start;
         while state / GENERATION_STEP == start / GENERATION_STEP {
+            // The script has the interruption already, so ending adds no
+            // delivery of its own. That one would also be raised in a shipped
+            // module, which the ending passes over.
+            let received = state & (REQUESTED | PENDING) == REQUESTED;
+            let adds = if bits & ENDING != 0 && received {
+                bits & !PENDING
+            } else {
+                bits
+            };
             match self.0.active.compare_exchange_weak(
                 state,
-                state | bits,
+                state | adds,
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
@@ -346,8 +356,16 @@ impl InterruptHandle {
                 || timer_unavailable() && Self::active_deadline().is_some())
             {
                 #[cfg(test)]
-                tests::queue_slow_stores();
+                {
+                    tests::queue_slow_stores();
+                    tests::run_before_disarm();
+                }
                 hook.0.disarm();
+                // An exit or an ending host that arrived since the check
+                // above may have woken this VM before the slot was cleared.
+                if handle.is_exiting() || handle.is_ending() {
+                    hook.0.wake();
+                }
             }
             handle.hook(lua)
         });
@@ -398,6 +416,9 @@ impl InterruptHandle {
         // An ending host does the same with the interruption.
         if (self.is_exiting() || self.is_ending()) && !stdlib::is_running(lua) {
             if self.is_ending() {
+                // This is the delivery of a request not yet received. A second
+                // one would reach a shipped module that is releasing a scope.
+                self.take_pending(self.0.active.load(Ordering::SeqCst));
                 return Err(mlua::Error::external(Interrupted));
             }
             self.check_exit()?;
@@ -421,12 +442,26 @@ impl InterruptHandle {
     // Most VM safepoints see no request. Only a pending request needs the owner lock.
     #[cold]
     fn clear_pending_on_owner(&self, state: u64) -> bool {
-        self.0.owner.lock().unwrap().thread == Some(thread::current().id())
-            && self
-                .0
-                .active
-                .compare_exchange(state, state & !PENDING, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
+        let owner = self.0.owner.lock().unwrap();
+        if owner.thread != Some(thread::current().id()) {
+            return false;
+        }
+        // Another signal can add its bits between the read of `state` and the
+        // exchange. The request is taken all the same, or it would be raised
+        // a second time.
+        let mut current = state;
+        while current / GENERATION_STEP == state / GENERATION_STEP && current & PENDING != 0 {
+            match self.0.active.compare_exchange_weak(
+                current,
+                current & !PENDING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+        false
     }
 
     /// Run a cancellable operation. Nested calls on the owning thread share
@@ -856,6 +891,66 @@ mod tests {
         static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
     }
 
+    thread_local! {
+        static BEFORE_DISARM: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed between the callback's read of the state and
+    /// its clearing of the slot, where a signal can land.
+    pub(super) fn run_before_disarm() {
+        if let Some(run) = BEFORE_DISARM.take() {
+            run();
+        }
+    }
+
+    #[test]
+    fn an_ending_that_races_the_disarm_still_reaches_the_script() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        // Requested and armed from inside the `pcall`, so the script catches
+        // the first delivery, which is the one the ending races. A callback
+        // that another test's wake started before then finds nothing armed.
+        let request = lua.create_function({
+            let handle = handle.clone();
+            move |_, ()| {
+                assert!(handle.request());
+                let ending = handle.clone();
+                BEFORE_DISARM.set(Some(Box::new(move || assert!(ending.request_end()))));
+                Ok(())
+            }
+        })?;
+        let chunk: mlua::Function = lua
+            .load(
+                r#"
+            local state, request = ...
+            state.caught = not pcall(function() request() while true do end end)
+            for _ = 1, 100 do end
+            state.went_on = true
+        "#,
+            )
+            .into_function()?;
+        let state = lua.create_table()?;
+        let result = handle.run(|| chunk.call::<()>((&state, request)));
+        assert!(result.unwrap_err().downcast_ref::<Interrupted>().is_some());
+        assert!(state.raw_get::<bool>("caught")?);
+        assert!(!state.contains_key("went_on")?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_is_taken_when_a_later_signal_changes_the_state_first() {
+        let handle = InterruptHandle::default();
+        let _ = handle.run(|| {
+            assert!(handle.request());
+            let seen = handle.0.active.load(Ordering::SeqCst);
+            assert!(handle.request_end());
+            assert!(handle.take_pending(seen));
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            Ok(())
+        });
+    }
+
     // Writes that miss the cache sit in the processor's store buffer for a
     // while, and a later plain store waits behind them while later loads run
     // ahead. A test fills the buffer here to hold that state open.
@@ -870,6 +965,75 @@ mod tests {
                 memory[index] = 1;
             }
         });
+    }
+
+    /// A function of a shipped module and one of a script. Both pass
+    /// safepoints, where an ending host raises.
+    fn shipped_and_own(lua: &mlua::Lua) -> mlua::Result<(mlua::Function, mlua::Function)> {
+        const SOURCE: &str = "return function() local i = 0 while i < 3 do i += 1 end end";
+        let environment = lua.create_table()?;
+        stdlib::mark_environment(lua, &environment)?;
+        let shipped = lua.load(SOURCE).set_environment(environment).eval()?;
+        Ok((shipped, lua.load(SOURCE).eval()?))
+    }
+
+    #[test]
+    fn ending_after_a_received_interruption_passes_over_shipped_modules() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        let (shipped, own) = shipped_and_own(&lua)?;
+        let ended = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.check().is_err());
+            assert!(handle.request_end());
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            shipped
+                .call::<()>(())
+                .expect("not raised in a shipped module");
+            assert!(own.call::<()>(()).is_err());
+            assert!(handle.check().is_err());
+            Ok(())
+        });
+        assert!(ended.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ending_raised_by_the_vm_is_not_delivered_again() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        let (shipped, own) = shipped_and_own(&lua)?;
+        let ended = handle.run(|| {
+            assert!(handle.request_end());
+            assert!(own.call::<()>(()).is_err());
+            shipped
+                .call::<()>(())
+                .expect("not raised in a shipped module");
+            assert!(own.call::<()>(()).is_err());
+            Ok(())
+        });
+        assert!(ended.is_err());
+        Ok(())
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[test]
+    fn ending_after_a_received_interruption_wakes_a_sleeping_loop() {
+        use std::{io::Read, os::unix::net::UnixStream};
+
+        let handle = InterruptHandle::default();
+        let watched = UnixStream::from(handle.loop_wake().descriptor().unwrap());
+        let ended = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.check().is_err());
+            handle.loop_wake().drain();
+            assert!(handle.request_end());
+            assert_eq!((&watched).read(&mut [0]).unwrap(), 1);
+            Ok(())
+        });
+        assert!(ended.is_err());
     }
 
     #[test]
