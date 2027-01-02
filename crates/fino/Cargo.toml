@@ -5,8 +5,8 @@ edition = "2024"
 rust-version = "1.100.1"
 license.workspace = true
 description = "A Luau runtime for scripts, project automation and agent tools"
-repository = "https://github.com/joshrotenberg/fino"
-homepage = "https://joshrotenberg.com/fino/"
+repository = "https://github.com/fino-run/fino"
+homepage = "https://fino-run.github.io/fino/"
 keywords = ["luau", "lua", "runtime", "scripting", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
