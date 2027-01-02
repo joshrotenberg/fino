@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Run a command now and again each time a file changes, until Ctrl-C or until the file is removed.
+-- Exits with 1 when the command cannot be run, and 2 for wrong usage or a FILE that does not exist.
 -- Usage: fino watch-run.luau FILE COMMAND [ARG ...]
 -- Replaces: `echo notes.md | entr make html` (entr)
 local fs = require("@fino/fs")
@@ -24,7 +25,10 @@ local seen = stamp() or process.exit(ctx, 2, `{file} does not exist`)
 task.scope(ctx, function(scope)
     local watch = fs.watch(ctx, scope, path.dirname(ctx, file))
     while true do
-        local result = process.run(ctx, command, {stdout = "inherit", stderr = "inherit"})
+        local ran, result = pcall(function() return process.run(ctx, command, {stdout = "inherit", stderr = "inherit"}) end)
+        if not ran then
+            process.exit(ctx, 1, `cannot run {command[1]}`)
+        end
         if not result.success then
             io.write_error_line(ctx, `{command[1]} failed with status {result.status}`)
         end

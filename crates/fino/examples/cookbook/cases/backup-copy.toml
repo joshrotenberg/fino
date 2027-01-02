@@ -43,14 +43,14 @@ name = "second backup on one day"
 args = ["--prune", "notes", "backups", "1", "2026-01-03"]
 files = { "notes/a.txt" = "new", "backups/notes-2026-01-03/a.txt" = "a", "backups/notes-2026-01-01/a.txt" = "1" }
 status = 1
-stderr_contains = "backups/notes-2026-01-03"
+stderr = "backups{sep}notes-2026-01-03 exists already\n"
 
 [[case]]
 name = "missing backup directory"
 args = ["notes", "backups", "7", "2026-01-03"]
 files = { "notes/a.txt" = "a" }
 status = 1
-stderr_contains = 'fs.list "backups"'
+stderr = "cannot list backups\n"
 
 [[case]]
 name = "source without a name"
@@ -76,7 +76,7 @@ name = "backup with a later date"
 args = ["--prune", "notes", "backups", "1", "2026-01-03"]
 files = { "notes/a.txt" = "new", "backups/notes-2027-01-01/a.txt" = "a", "backups/notes-2026-01-01/a.txt" = "1" }
 status = 1
-stderr_contains = "notes-2027-01-01 is later than the new backup of 2026-01-03, so nothing was copied or deleted"
+stderr = "notes-2027-01-01 is later than the new backup of 2026-01-03, so nothing was copied or deleted\n"
 
 [[case]]
 name = "date that is not in the calendar"
@@ -84,3 +84,9 @@ args = ["notes", "backups", "7", "2026-13-99"]
 files = { "notes/a.txt" = "a", "backups/" = "" }
 status = 2
 stderr = "DATE must be a day such as 2026-01-31, not \"2026-13-99\"\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere", ".", "2"]
+status = 1
+stderr = "cannot list nowhere\n"

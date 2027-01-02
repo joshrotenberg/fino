@@ -93,4 +93,46 @@ name = "missing list"
 args = ["--check", "dist"]
 files = { "dist/a.txt" = "a\n" }
 status = 2
-stderr = "dist{sep}SHA256SUMS is not a file\n"
+stderr = "cannot read dist{sep}SHA256SUMS\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere"]
+status = 2
+stderr = "cannot list nowhere{sep}\n"
+
+[[case]]
+name = "check of a listed link to nothing"
+platforms = ["linux", "macos"]
+args = ["--check", "."]
+files = { "SHA256SUMS" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  dangling.json\n" }
+setup = [["ln", "-s", "nope", "dangling.json"], ["ln", "-s", ".", "here.json"]]
+status = 1
+stdout = "dangling.json: UNREADABLE\n"
+stderr = "1 of 1 files do not match .{sep}SHA256SUMS\n"
+
+[[case]]
+name = "list that is a link to nothing"
+platforms = ["linux", "macos"]
+args = ["--check", "."]
+setup = [["ln", "-s", "nope", "SHA256SUMS"]]
+status = 2
+stderr = "cannot read .{sep}SHA256SUMS\n"
+
+[[case]]
+name = "check of a listed link to a directory"
+platforms = ["linux", "macos"]
+args = ["--check", "."]
+files = { "SHA256SUMS" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  here.json\n" }
+setup = [["ln", "-s", "nope", "dangling.json"], ["ln", "-s", ".", "here.json"]]
+status = 1
+stdout = "here.json: UNREADABLE\n"
+stderr = "1 of 1 files do not match .{sep}SHA256SUMS\n"
+
+[[case]]
+name = "list that is a link to a directory"
+platforms = ["linux", "macos"]
+args = ["--check", "."]
+setup = [["ln", "-s", ".", "SHA256SUMS"]]
+status = 2
+stderr = "cannot read .{sep}SHA256SUMS\n"

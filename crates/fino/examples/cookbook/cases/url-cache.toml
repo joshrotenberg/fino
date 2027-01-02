@@ -31,7 +31,7 @@ name = "error page is not saved"
 args = ["pages.db", "{http}/page"]
 http = [{ path = "/page", status = 503, body = "later\n" }]
 status = 1
-stderr_contains = "returned 503"
+stderr = "GET {http}/page returned 503\n"
 changed = ["pages.db"]
 
 [[case]]
@@ -51,3 +51,10 @@ name = "endless age"
 args = ["pages.db", "http://127.0.0.1:{closed_port}/", "inf"]
 status = 2
 stderr = "inf is not a number of seconds\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["c.db", "notaurl"]
+status = 2
+changed = ["c.db"]
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"

@@ -2,7 +2,7 @@
 -- Search the Markdown files below a directory for words, and print the best matches first.
 -- Every WORD must occur, in any case and form: `run` also finds "running". The line below a file shows where.
 -- The index is in memory and is built again for each search.
--- Exits with 1 when nothing matches, and 2 for wrong usage.
+-- Exits with 1 when nothing matches, and 2 for wrong usage or a DIRECTORY that cannot be listed.
 -- Usage: fino markdown-search.luau DIRECTORY WORD...
 -- Replaces: `grep -rilw --include='*.md' WORD notes` (shell), which does not rank the files
 local fs = require("@fino/fs")
@@ -18,6 +18,8 @@ local words: {string} = {}
 for index = 2, #argv do
     table.insert(words, '"' .. string.gsub(argv[index], '"', '""') .. '"')
 end
+
+if not pcall(fs.list, ctx, argv[1]) then process.exit(ctx, 2, `cannot list {argv[1]}`) end
 
 local found = sqlite.with_open(ctx, ":memory:", function(db)
     -- The porter tokenizer reduces English words to their stem.

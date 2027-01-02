@@ -22,16 +22,22 @@ args = ["items.csv", "shop.db", "items"]
 files = { "items.csv" = "name\ntea\n" }
 setup = [["{fino}", "{script}", "items.csv", "shop.db", "items"]]
 status = 1
-stderr_contains = "already exists"
+stderr = "shop.db: table \"items\" already exists in CREATE TABLE \"items\" (\"name\") at offset 13\n"
 
 [[case]]
 name = "short row"
 args = ["items.csv", "shop.db", "items"]
 files = { "items.csv" = "name,price\ntea\n" }
 status = 1
-stderr_contains = "items.csv: row 2 has 1 fields, the header has 2"
+stderr = "items.csv: row 2 has 1 fields, the header has 2\n"
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: csv-to-sqlite.luau CSV DATABASE TABLE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv", "x.db", "t"]
+status = 1
+stderr = "cannot read gone.csv\n"

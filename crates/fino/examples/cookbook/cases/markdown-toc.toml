@@ -146,7 +146,7 @@ after = { "README.md" = "<!-- toc -->\n- [_Note_ on my_new_flag](#note-on-my_new
 name = "closing marker only in a later code fence"
 args = ["README.md"]
 status = 1
-stderr_contains = "with only a list between them, not: ## Install"
+stderr = "README.md needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: ## Install\n"
 [case.files]
 "README.md" = """
 # Tool
@@ -166,30 +166,36 @@ name = "closing marker only in a later block"
 args = ["README.md"]
 files = { "README.md" = "<!-- toc -->\n- [A](#a)\n<!-- toc -->\n<!-- /toc -->\n## A\n" }
 status = 1
-stderr_contains = "with only a list between them, not: <!-- toc -->"
+stderr = "README.md needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: <!-- toc -->\n"
 
 [[case]]
 name = "text that starts with a number is not a list"
 args = ["README.md"]
 files = { "README.md" = "<!-- toc -->\n2024 was a good year\n<!-- /toc -->\n## A\n" }
 status = 1
-stderr_contains = "with only a list between them, not: 2024 was a good year"
+stderr = "README.md needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: 2024 was a good year\n"
 
 [[case]]
 name = "heading that is not UTF-8"
 args = ["README.md"]
 files = { "README.md" = { base64 = "IyBUb29sCjwhLS0gdG9jIC0tPgo8IS0tIC90b2MgLS0+CiMjIENhZukK" } }
 status = 1
-stderr_contains = "README.md:4: the heading is not UTF-8"
+stderr = "README.md:4: the heading is not UTF-8\n"
 
 [[case]]
 name = "no closing marker"
 args = ["README.md"]
 files = { "README.md" = "<!-- toc -->\n## A\n" }
 status = 1
-stderr_contains = "README.md needs the lines"
+stderr = "README.md needs the lines <!-- toc --> and <!-- /toc --> with only a list between them, not: ## A\n"
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: markdown-toc.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.md"]
+status = 1
+stderr = "cannot read gone.md\n"

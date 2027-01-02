@@ -2,6 +2,7 @@
 -- fino: script
 -- Merge an override JSON file into a base file and print the result.
 -- Objects are merged key by key. Any other value, a list included, replaces the one in the base.
+-- Exits with 1 when a file cannot be read or is not a JSON object, and 2 for wrong usage.
 -- Usage: fino json-merge.luau BASE OVERRIDE > merged.json
 -- Replaces: `jq -s '.[0] * .[1]' base.json override.json` (shell)
 local fs = require("@fino/fs")
@@ -23,11 +24,13 @@ end
 
 local function load(file: string): Object
     -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
-    local ok, value = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
+    local read, text = pcall(fs.read, ctx, file)
+    if not read then process.exit(ctx, 1, `cannot read {file}`) end
+    local ok, value = pcall(json.decode, (string.gsub(text, "^\xEF\xBB\xBF", "")))
     if not ok then
-        error(`{file}: {string.match(tostring(value), "[^\n]+")}`, 0)
+        process.exit(ctx, 1, `{file}: {string.match(tostring(value), "[^\n]+")}`)
     elseif not is_object(value) then
-        error(`{file}: the document must be a JSON object`, 0)
+        process.exit(ctx, 1, `{file}: the document must be a JSON object`)
     end
     return value :: Object
 end

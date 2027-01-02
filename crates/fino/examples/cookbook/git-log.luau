@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Wrap an external command and reshape its output as JSON.
+-- Exits with 1 when Git fails, and 2 for wrong usage.
 -- Usage: fino git-log.luau [COUNT]
 -- Replaces: `git log -5 --format=%h%x09%an%x09%s | jq -R 'split("\t")'` (shell)
 local host = require("@fino/host")
@@ -18,7 +19,7 @@ end
 local command = {"git", "log", "--no-show-signature", "--encoding=UTF-8", "-z", "-n", string.format("%d", count), "--format=%h%x00%an%x00%s"}
 local result = process.run(ctx, command)
 if not result.success then
-    error("git log failed: " .. (result.stderr or ""))
+    process.exit(ctx, 1, `git log failed: {string.match(result.stderr or "", "[^\n]*")}`)
 end
 
 local fields = string.split(result.stdout or "", "\0")

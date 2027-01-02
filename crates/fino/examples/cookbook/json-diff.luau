@@ -3,7 +3,7 @@
 -- List the keys that were added, removed or changed between two JSON files.
 -- Key order and layout do not count. Array items are compared by position, counted from 0.
 -- A key with a dot looks like a nested key.
--- Exits with 1 when there are differences, and 2 for wrong usage or a file that is missing or not JSON.
+-- Exits with 1 when there are differences, and 2 for wrong usage or a file that cannot be read or is not JSON.
 -- Usage: fino json-diff.luau OLD NEW
 -- Replaces: `diff <(jq -S . old.json) <(jq -S . new.json)` (Bash)
 local fs = require("@fino/fs")
@@ -18,12 +18,13 @@ if #argv ~= 2 then
 end
 
 local function load(file: string): unknown
-    local metadata = fs.metadata(ctx, file)
-    if metadata == nil or metadata.kind == "directory" then
-        process.exit(ctx, 2, `{file} is not a file`)
+    -- A read also tells where a link leads, which fs.metadata does not.
+    local read, text = pcall(fs.read, ctx, file)
+    if not read then
+        process.exit(ctx, 2, `cannot read {file}`)
     end
     -- Some Windows editors start a file with a byte order mark, which json.decode refuses.
-    local ok, value = pcall(json.decode, (string.gsub(fs.read(ctx, file), "^\xEF\xBB\xBF", "")))
+    local ok, value = pcall(json.decode, (string.gsub(text, "^\xEF\xBB\xBF", "")))
     if not ok then
         return process.exit(ctx, 2, `{file}: {string.match(tostring(value), "[^\n]+")}`)
     end

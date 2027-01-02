@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Turn the JSON report of Vitest or Jest into one HTML page.
+-- Exits with 1 when the file cannot be read or is not a report, and 2 for wrong usage.
 -- Usage: fino html-report.luau RESULTS.json > report.html
 -- Replaces: a script with `json.load`, `html.escape` and an f-string template (Python)
 local fs = require("@fino/fs")
@@ -14,10 +15,14 @@ type Suite = {name: string, status: string?, message: string?, assertionResults:
 type Report = {numTotalTests: number, numFailedTests: number, testResults: {Suite}}
 
 local file = argv[1] or process.exit(ctx, 2, "usage: html-report.luau RESULTS.json")
-local report = json.decode(fs.read(ctx, file)) :: Report
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+local parsed, decoded = pcall(json.decode, text)
+if not parsed then process.exit(ctx, 1, `{file}: {string.match(tostring(decoded), "[^\n]+")}`) end
+local report = decoded :: Report
 if type(report) ~= "table" or type(report.testResults) ~= "table"
     or type(report.numTotalTests) ~= "number" or type(report.numFailedTests) ~= "number" then
-    error(`{file} is not a Vitest or Jest report: numTotalTests, numFailedTests or testResults is wrong`)
+    process.exit(ctx, 1, `{file} is not a Vitest or Jest report: numTotalTests, numFailedTests or testResults is wrong`)
 end
 
 local ENTITIES = {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}

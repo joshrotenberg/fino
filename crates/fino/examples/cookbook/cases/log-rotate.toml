@@ -67,7 +67,7 @@ name = "directory in the place of an old log"
 args = ["--write", "app.log", "3"]
 files = { "app.log" = "now", "app.log.1/x" = "x", "app.log.2" = "2", "app.log.3" = "3" }
 status = 1
-stderr_contains = "app.log.1 is a directory, not an old log, so nothing was changed"
+stderr = "app.log.1 is a directory, not an old log, so nothing was changed\n"
 
 [[case]]
 name = "keep in another notation"

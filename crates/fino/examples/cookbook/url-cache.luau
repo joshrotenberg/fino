@@ -2,6 +2,7 @@
 -- fino: script
 -- Print a web page, and fetch it again only when the saved copy is old.
 -- The default age is one hour. Standard error says where the page came from.
+-- Exits with 1 when the page cannot be fetched, and 2 for wrong usage, such as a malformed URL.
 -- Usage: fino url-cache.luau DATABASE URL [MAX_AGE_SECONDS]
 -- Replaces: `find page.html -mmin -60 | grep -q . || curl -fsS -o page.html URL` (shell)
 local host = require("@fino/host")
@@ -27,9 +28,13 @@ if saved ~= nil then
     return
 end
 
-local reply = http.fetch(ctx, url, {max_redirects = 5, timeout = 30})
+local sent, reply = pcall(function() return http.fetch(ctx, url, {max_redirects = 5, timeout = 30}) end)
+if not sent then
+    local invalid = string.find(tostring(reply), "http: invalid:", 1, true)
+    process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(reply), "[^\n]+")}`)
+end
 if reply.status ~= 200 then
-    error(`GET {url} returned {reply.status}`)
+    process.exit(ctx, 1, `GET {url} returned {reply.status}`)
 end
 
 sqlite.with_open(ctx, database, function(db)

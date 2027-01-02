@@ -57,30 +57,43 @@ name = "fraction"
 args = ["app.toml"]
 files = { "app.toml" = "build = 1.5\n" }
 status = 1
-stderr_contains = "build must be a non-negative top-level integer"
+stderr = "build must be a non-negative top-level integer\n"
 
 [[case]]
 name = "float without a fraction"
 args = ["app.toml"]
 files = { "app.toml" = "build = 1.0\n" }
 status = 1
-stderr_contains = "build must be written as plain decimal digits"
+stderr = "build must be written as plain decimal digits on its own line\n"
 
 [[case]]
 name = "no build key"
 args = ["app.toml"]
 files = { "app.toml" = "name = \"demo\"\n" }
 status = 1
-stderr_contains = "build must be a non-negative top-level integer"
+stderr = "build must be a non-negative top-level integer\n"
 
 [[case]]
 name = "hexadecimal"
 args = ["app.toml"]
 files = { "app.toml" = "build = 0x10\n" }
 status = 1
-stderr_contains = "build must be written as plain decimal digits"
+stderr = "build must be written as plain decimal digits on its own line\n"
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: config-edit.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.toml"]
+status = 1
+stderr = "cannot read gone.toml\n"
+
+[[case]]
+name = "syntax error"
+args = ["app.toml"]
+files = { "app.toml" = "build = \n" }
+status = 1
+stderr_contains = "app.toml: toml.decode: "

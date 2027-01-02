@@ -39,14 +39,14 @@ name = "syntax error"
 args = ["app.toml"]
 files = { "app.toml" = "a = 1\nb = \n" }
 status = 1
-stderr_contains = "app.toml:2:"
+stderr = "app.toml:2:5: string values must be quoted, expected literal string\n"
 
 [[case]]
 name = "number that JSON does not have"
 args = ["app.toml"]
 files = { "app.toml" = "a = inf\n" }
 status = 1
-stderr_contains = "app.toml: json.encode"
+stderr = "app.toml: json.encode: numbers must be finite\n"
 
 [[case]]
 name = "too many arguments"
@@ -58,3 +58,9 @@ stderr = "usage: toml-to-json.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: toml-to-json.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.toml"]
+status = 1
+stderr = "cannot read gone.toml\n"

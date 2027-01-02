@@ -38,14 +38,14 @@ args = ["level", "error"]
 stdin = "{\"level\":\"error\"}\n{\"level\":\n"
 status = 1
 stdout = "{\"level\":\"error\"}\n"
-stderr_contains = "line 2: json.decode: EOF while parsing a value"
+stderr = "line 2: json.decode: EOF while parsing a value at line 1 column 9\n"
 
 [[case]]
 name = "line that is not an object"
 args = ["level", "error"]
 stdin = "[1]\n"
 status = 1
-stderr_contains = "line 1: expected a JSON object"
+stderr = "line 1: expected a JSON object\n"
 
 [[case]]
 name = "byte order mark"

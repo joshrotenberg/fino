@@ -42,14 +42,14 @@ name = "repeated key"
 args = ["ci.yml"]
 files = { "ci.yml" = "a: 1\nb: 2\na: 3\n" }
 status = 1
-stderr_contains = "ci.yml:3:1: duplicate mapping key"
+stderr = "ci.yml:3:1: duplicate mapping key\n"
 
 [[case]]
 name = "list that is never closed"
 args = ["ci.yml"]
 files = { "ci.yml" = "a: 1\nb: [1\n" }
 status = 1
-stderr_contains = "ci.yml:3:1: while parsing a flow sequence"
+stderr = "ci.yml:3:1: while parsing a flow sequence, expected ',' or ']'\n"
 
 [[case]]
 name = "too many arguments"
@@ -61,3 +61,9 @@ stderr = "usage: yaml-to-json.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: yaml-to-json.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.yml"]
+status = 1
+stderr = "cannot read gone.yml\n"

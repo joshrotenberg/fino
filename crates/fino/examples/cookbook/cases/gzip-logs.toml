@@ -52,8 +52,8 @@ stderr = "logs{sep}a.log: logs{sep}a.log.gz exists already\n1 of 2 logs cannot b
 [[case]]
 name = "missing directory"
 args = ["logs"]
-status = 1
-stderr_contains = "logs"
+status = 2
+stderr = "cannot list logs\n"
 
 [[case]]
 name = "private log stays private, and gzip can read the result"

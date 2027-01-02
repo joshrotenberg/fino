@@ -27,7 +27,7 @@ name = "parts of an earlier run"
 args = ["a.txt", "2"]
 files = { "a.txt" = "1\n", "a.txt.004" = "old" }
 status = 1
-stderr_contains = "a.txt.004 exists: remove the old parts first"
+stderr = "a.txt.004 exists: remove the old parts first\n"
 
 [[case]]
 name = "lines that are not a number"
@@ -39,7 +39,7 @@ stderr = "LINES must be a whole number from 1, not \"0\"\n"
 name = "missing file"
 args = ["nowhere.txt", "2"]
 status = 1
-stderr_contains = "nowhere.txt"
+stderr = "cannot read nowhere.txt\n"
 
 [[case]]
 name = "more than 999 parts have wider numbers"
@@ -47,4 +47,4 @@ args = ["a.txt", "1"]
 files = { "a.txt" = { repeat = "x\n", times = 1000 } }
 setup = [["{fino}", "{script}", "a.txt", "1"]]
 status = 1
-stderr_contains = "a.txt.0001 exists"
+stderr = "a.txt.0001 exists: remove the old parts first\n"

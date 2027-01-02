@@ -2,7 +2,8 @@
 -- fino: script
 -- Poll a job URL until the `status` in its JSON is "done", with a deadline.
 -- Stops at once when the status is "failed". No answer, a 5xx status or text that is not JSON only means "not yet".
--- Exits with 1 when the job failed, 124 at the deadline and 2 for wrong usage.
+-- Exits with 1 when the job failed, 124 at the deadline, and 2 for wrong usage or an answer that
+-- ends the polling.
 -- Usage: fino poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]
 -- Replaces: `until curl -fsS URL | jq -e '.status == "done"'; do sleep 5; done` (shell)
 local host = require("@fino/host")
@@ -22,15 +23,15 @@ local function poll()
     local ok, reply = pcall(function() return http.fetch(ctx, url) end)
     problem = if ok then `status {reply.status}` else string.split(tostring(reply), "\n")[1]
     if not ok or reply.status >= 500 then
-        assert(string.find(problem, "http: invalid:", 1, true) == nil, problem)
+        if string.find(problem, "http: invalid:", 1, true) then process.exit(ctx, 2, `{url}: {problem}`) end
         return
     end
-    assert(reply.status == 200, `GET {url} returned {reply.status}`)
+    if reply.status ~= 200 then process.exit(ctx, 2, `GET {url} returned {reply.status}`) end
     local decoded, job = pcall(json.decode, reply.body)
     if not decoded then
         problem = "text that is not JSON"
     elseif type(job) ~= "table" or type(job.status) ~= "string" then
-        error(`{url} has no text in the field "status"`, 0)
+        process.exit(ctx, 2, `{url} has no text in the field "status"`)
     elseif job.status ~= last then
         last = job.status
         io.write_line(ctx, last)

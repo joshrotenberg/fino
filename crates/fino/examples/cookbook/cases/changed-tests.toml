@@ -54,7 +54,7 @@ files = { "a.go" = "a\n" }
 setup = [["git", "init", "--quiet"], ["git", "add", "."], ["git", "commit", "--quiet", "-m", "first"]]
 args = ["develop"]
 status = 1
-stderr_contains = "git diff failed: fatal: bad revision 'develop'"
+stderr = "git diff failed: fatal: bad revision 'develop'\n"
 
 [[case]]
 name = "outside a repository"

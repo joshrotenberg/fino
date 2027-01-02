@@ -60,3 +60,9 @@ name = "usage"
 args = ["app.toml"]
 status = 2
 stderr = "usage: config-validate.luau FILE KEY:TYPE [KEY:TYPE ...]\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.json", "a:string"]
+status = 2
+stderr = "cannot read gone.json\n"

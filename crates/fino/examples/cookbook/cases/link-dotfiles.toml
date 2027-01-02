@@ -47,10 +47,17 @@ stderr = "DOTFILES must be an absolute path, not \"dotfiles\"\n"
 name = "missing home directory"
 args = ["{dir}/dotfiles", "home"]
 files = { "dotfiles/.vimrc" = "v" }
-status = 1
-stderr_contains = "home/.vimrc"
+status = 2
+stderr = "cannot list home\n"
 
 [[case]]
 name = "usage"
 status = 2
 stderr = "usage: link-dotfiles.luau DOTFILES [HOME]\n"
+
+[[case]]
+name = "dotfiles that are not there"
+platforms = ["linux", "macos"]
+args = ["{dir}/nowhere", "."]
+status = 2
+stderr = "cannot list {dir}/nowhere\n"

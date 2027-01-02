@@ -22,21 +22,21 @@ name = "gives up"
 args = ["{http}/report", "2"]
 http = [{ path = "/report", status = 429, headers = { retry-after = "0" } }]
 status = 1
-stderr_contains = "/report returned 429 on attempt 2"
+stderr = "attempt 1 returned 429, next in 0 s\nGET {http}/report returned 429 on attempt 2\n"
 
 [[case]]
 name = "delay that is too long"
 args = ["{http}/report"]
 http = [{ path = "/report", status = 429, headers = { retry-after = "3600" } }]
 status = 1
-stderr_contains = "/report asks to wait 3600 s, more than 300"
+stderr = "{http}/report asks to wait 3600 s, more than 300\n"
 
 [[case]]
 name = "header that is not a delay"
 args = ["{http}/report"]
 http = [{ path = "/report", status = 503, headers = { retry-after = "soon" } }]
 status = 1
-stderr_contains = "cannot read the header retry-after: soon"
+stderr = "cannot read the header retry-after: soon\n"
 
 [[case]]
 name = "attempts that are not a whole number"
@@ -49,14 +49,14 @@ name = "other errors are not repeated"
 args = ["{http}/report"]
 http = [{ path = "/report", status = 404 }]
 status = 1
-stderr_contains = "/report returned 404"
+stderr = "GET {http}/report returned 404\n"
 
 [[case]]
 name = "date that is too far away"
 args = ["{http}/report"]
 http = [{ path = "/report", status = 503, headers = { retry-after = "Thu, 03 Feb 2095 14:05:06 GMT" } }]
 status = 1
-stderr_contains = "/report asks to wait until 2095-02-03T14:05:06Z"
+stderr = "{http}/report asks to wait until 2095-02-03T14:05:06Z\n"
 
 # The header counts in whole seconds, so 1 is the shortest delay that a case can measure.
 [[case]]
@@ -90,7 +90,7 @@ name = "server that does not answer in time"
 args = ["{http}/report", "5", "0.3"]
 http = [{ path = "/report", delay_ms = 1000 }]
 status = 1
-stderr_contains = "deadline exceeded"
+stderr = "GET {http}/report: evaluation deadline exceeded\n"
 timeout_s = 10
 
 # The setup serves a date 100 s from now, reads the delay that the script announces and stops it.
@@ -129,3 +129,9 @@ name = "timeout that is too large"
 args = ["http://127.0.0.1:{closed_port}/", "1", "1e19"]
 status = 2
 stderr = "usage: retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl"]
+status = 2
+stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"

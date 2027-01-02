@@ -4,6 +4,7 @@
 -- Hidden files, files without an extension and subdirectories stay where they are. An extension
 -- has letters, digits, `_`, `+` and `-` only, and the folder gets its name in lower case.
 -- Nothing is moved without --write, and no file is ever overwritten.
+-- Exits with 1 when DIRECTORY cannot be listed or a file is in the way, and 2 for wrong usage.
 -- Usage: fino organize-by-type.luau [--write] DIRECTORY
 -- Replaces: `for f in *.*; do [ -f "$f" ] && mkdir -p "${f##*.}" && mv -n "$f" "${f##*.}/"; done` (shell)
 local cli = require("@fino/cli")
@@ -30,6 +31,7 @@ if isGit(directory, 40) then
     process.exit(ctx, 2, `{directory} belongs to Git`)
 end
 
+if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
 -- Check the whole plan before the first move, so a clash leaves every file in place.
 local plan: {{name: string, folder: string}} = {}
 for _, entry in fs.list(ctx, directory) do
@@ -38,9 +40,9 @@ for _, entry in fs.list(ctx, directory) do
         local folder = string.lower(extension)
         local existing = fs.metadata(ctx, path.join(ctx, directory, folder))
         if existing ~= nil and existing.kind ~= "directory" then
-            error(`{entry.name} needs a folder "{folder}", but a {existing.kind} has that name`, 0)
+            process.exit(ctx, 1, `{entry.name} needs a folder "{folder}", but a {existing.kind} has that name`)
         elseif fs.metadata(ctx, path.join(ctx, path.join(ctx, directory, folder), entry.name)) ~= nil then
-            error(`{entry.name} is already in {folder}`, 0)
+            process.exit(ctx, 1, `{entry.name} is already in {folder}`)
         end
         table.insert(plan, {name = entry.name, folder = folder})
     end

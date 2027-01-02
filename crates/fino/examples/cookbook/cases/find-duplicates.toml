@@ -49,4 +49,4 @@ stdout = """
 name = "missing directory"
 args = ["nowhere"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"

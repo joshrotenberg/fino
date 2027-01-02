@@ -32,3 +32,9 @@ stderr = "usage: fill-template.luau TEMPLATE > OUTPUT\n"
 name = "usage"
 status = 2
 stderr = "usage: fill-template.luau TEMPLATE > OUTPUT\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.txt"]
+status = 2
+stderr = "cannot read gone.txt\n"

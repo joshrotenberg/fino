@@ -21,7 +21,7 @@ name = "text that is not UTF-8"
 args = ["notes.txt"]
 files = { "notes.txt" = { base64 = "b2sKY2Fm6Qo=" } }
 status = 1
-stderr_contains = "notes.txt:2: the text is not UTF-8"
+stderr = "notes.txt:2: the text is not UTF-8\n"
 
 [[case]]
 name = "line longer than 1 MiB"
@@ -34,7 +34,7 @@ name = "long text without a space"
 args = ["notes.txt"]
 files = { "notes.txt" = { repeat = "abcdefghi@", times = 110000 } }
 status = 1
-stderr_contains = "notes.txt:1: 1100000 characters without a space are too long to search"
+stderr = "notes.txt:1: 1100000 characters without a space are too long to search\n"
 
 [[case]]
 name = "too many arguments"
@@ -46,3 +46,9 @@ stderr = "usage: extract-emails.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: extract-emails.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.txt"]
+status = 1
+stderr = "cannot read gone.txt\n"

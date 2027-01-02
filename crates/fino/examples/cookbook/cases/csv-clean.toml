@@ -25,14 +25,14 @@ name = "row with another number of fields"
 args = ["a.csv"]
 files = { "a.csv" = "a,b\n1,2\n3\n" }
 status = 1
-stderr_contains = "a.csv: row 3 has 1 fields, the first row has 2"
+stderr = "a.csv: row 3 has 1 fields, the first row has 2\n"
 
 [[case]]
 name = "quote that is never closed"
 args = ["a.csv"]
 files = { "a.csv" = "k,x\n1,\"a\n2,b\n3,c\n" }
 status = 1
-stderr_contains = "csv.decode: the quote that opens row 2 field 2 on line 2 is never closed"
+stderr = "a.csv: csv.decode: the quote that opens row 2 field 2 on line 2 is never closed\n"
 
 [[case]]
 name = "two files"
@@ -45,3 +45,9 @@ stderr = "usage: csv-clean.luau FILE\n"
 name = "usage"
 status = 2
 stderr = "usage: csv-clean.luau FILE\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.csv"]
+status = 1
+stderr = "cannot read gone.csv\n"

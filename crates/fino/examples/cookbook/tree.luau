@@ -2,6 +2,7 @@
 -- fino: script
 -- Print a directory as an indented tree, down to a depth limit.
 -- Links are shown with their target and not entered. They count as files.
+-- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
 -- Usage: fino tree.luau [DIRECTORY] [DEPTH]
 -- Replaces: `tree -a -L 2 src`, or `find src -maxdepth 2` where `tree` is not installed (shell)
 local fs = require("@fino/fs")
@@ -22,6 +23,7 @@ if argv[2] ~= nil then
 end
 
 local directories, files = 0, 0
+if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 io.write_line(ctx, root)
 for entry in fs.walk(ctx, root, depth) do
     local label = entry.name

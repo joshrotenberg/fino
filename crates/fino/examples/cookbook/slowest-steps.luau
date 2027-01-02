@@ -2,8 +2,8 @@
 -- fino: script
 -- Run the named steps in a file and print how long each took, the slowest first.
 -- A line in the file is `NAME: SHELL COMMAND`. Empty lines and lines that start with # are skipped.
--- The first step that fails ends the run, and the script exits with its status. Wrong usage and a
--- mistake in the file exit with 2.
+-- The first step that fails ends the run, and the script exits with its status. Wrong usage, a file
+-- that cannot be read and a mistake in it exit with 2.
 -- Usage: fino slowest-steps.luau STEPS_FILE
 -- Replaces: `time` before each line of a CI script, and reading the log (shell)
 local fs = require("@fino/fs")
@@ -17,7 +17,9 @@ type Step = {name: string, command: string, seconds: number}
 
 -- Read every line first, so a mistake in the last one does not cost a whole run.
 local steps: {Step} = {}
-for number, line in fs.read_lines(ctx, file) do
+local read, lines = pcall(fs.read_lines, ctx, file)
+if not read then process.exit(ctx, 2, `cannot read {file}`) end
+for number, line in lines do
     if string.find(line, "^%s*$") == nil and string.find(line, "^%s*#") == nil then
         local name, command = string.match(line, "^%s*([^:]-)%s*:%s*(.+)$")
         if name == nil or command == nil or name == "" then

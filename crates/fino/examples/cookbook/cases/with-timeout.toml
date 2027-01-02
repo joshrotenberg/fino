@@ -23,8 +23,8 @@ stderr = "sh failed with status 3\n"
 [[case]]
 name = "command that does not exist"
 args = ["10", "no-such-command"]
-status = 1
-stderr_contains = "\"no-such-command\": No such file or directory"
+status = 2
+stderr = "cannot run no-such-command\n"
 
 [[case]]
 name = "zero seconds"

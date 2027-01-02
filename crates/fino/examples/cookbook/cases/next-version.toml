@@ -66,5 +66,5 @@ stderr = "no commits since v1.2.3\n"
 
 [[case]]
 name = "outside a repository"
-status = 1
-stderr_contains = "git tag failed: fatal: not a git repository"
+status = 2
+stderr = "git tag failed: fatal: not a git repository (or any of the parent directories): .git\n"

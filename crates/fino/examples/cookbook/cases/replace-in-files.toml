@@ -79,15 +79,15 @@ platforms = ["linux", "macos"]
 args = ["--write", "src", "*", "foo", "foofoo"]
 files = { "src/a" = "foo", "src/b" = "foo", "src/c" = "foo" }
 setup = [["chmod", "444", "src/b"]]
-status = 1
-stderr_contains = "src/b is read-only, so no file was changed"
+status = 2
+stderr = "src{sep}b is read-only, so no file was changed\n"
 
 [[case]]
 name = "write that fails"
 # This file can be read, but nothing can be created next to it, not even by root.
 platforms = ["linux"]
 args = ["--write", "/proc/self", "comm", "fino", "x"]
-status = 1
+status = 2
 stderr_contains = "only the 0 files above were changed"
 
 [[case]]
@@ -95,3 +95,16 @@ name = "usage"
 args = ["--write", "src", "*.txt", "a"]
 status = 2
 stderr = "replace-in-files: NEW is required\nusage: replace-in-files [OPTIONS] DIRECTORY GLOB OLD NEW\ntry 'replace-in-files --help'\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere", "*", "a", "b"]
+status = 2
+stderr = "cannot list nowhere\n"
+
+[[case]]
+name = "malformed glob"
+args = ["src", "[", "a", "b"]
+files = { "src/a.txt" = "a" }
+status = 2
+stderr = "fs.glob pattern \"[\": invalid range pattern\n"

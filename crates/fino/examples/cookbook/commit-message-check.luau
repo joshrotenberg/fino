@@ -2,7 +2,7 @@
 -- fino: script
 -- Check a commit message against Conventional Commits and list every problem.
 -- As a hook, .git/hooks/commit-msg runs: fino PATH/commit-message-check.luau "$1"
--- Exits with 1 when the message needs a change, and 2 for wrong usage.
+-- Exits with 1 when the message needs a change, and 2 for wrong usage or a file that cannot be read.
 -- Usage: fino commit-message-check.luau MESSAGE_FILE
 -- Replaces: `head -1 "$1" | grep -qE '^(feat|fix|docs)(\(.+\))?!?: .{1,60}$'` (shell)
 local fs = require("@fino/fs")
@@ -16,7 +16,9 @@ local types = {"build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor"
 
 -- Git removes # comment lines and blank lines at the start after this hook, so skip them here.
 local lines: {string} = {}
-for _, line in fs.read_lines(ctx, file) do
+local read, all = pcall(fs.read_lines, ctx, file)
+if not read then process.exit(ctx, 2, `cannot read {file}`) end
+for _, line in all do
     -- With `git commit -v` the diff follows this line. It is not a part of the message.
     if string.match(line, "^# %-+ >8 %-+$") then
         break

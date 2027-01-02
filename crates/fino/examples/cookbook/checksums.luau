@@ -2,7 +2,8 @@
 -- fino: script
 -- Write a SHA256SUMS file for a directory, or verify the files against it.
 -- Files can have up to 16 MiB. Symlinks are not listed.
--- Exits with 1 when a file does not match, and 2 for wrong usage or a list that is missing, empty or damaged.
+-- Exits with 1 when a file does not match, and 2 for wrong usage a DIRECTORY that cannot be listed or a list that
+-- cannot be read, is empty or is damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
 local cli = require("@fino/cli")
@@ -29,6 +30,7 @@ local function digest(file: string): string
     return hash.sha256(fs.read_bounded(ctx, file, LIMIT))
 end
 
+if not pcall(fs.list, ctx, root) then process.exit(ctx, 2, `cannot list {root}`) end
 if not check then
     local lines: {string} = {}
     for entry in fs.walk(ctx, root) do
@@ -44,12 +46,12 @@ if not check then
     return
 end
 
-local metadata = fs.metadata(ctx, list)
-if metadata == nil or metadata.kind == "directory" then
-    process.exit(ctx, 2, `{list} is not a file`)
+local read, lines = pcall(fs.read_lines, ctx, list)
+if not read then
+    process.exit(ctx, 2, `cannot read {list}`)
 end
 local total, bad = 0, 0
-for number, line in fs.read_lines(ctx, list) do
+for number, line in lines do
     -- An asterisk before the name marks a file that sha256sum read in binary mode.
     local expected, name = string.match(line, "^(%x+) [ *](.+)$")
     if expected == nil or name == nil or #expected ~= 64 then
@@ -62,8 +64,10 @@ for number, line in fs.read_lines(ctx, list) do
         result = "MISSING"
     elseif (found.size or 0) > LIMIT then
         result = "TOO LARGE (over 16 MiB)"
-    elseif digest(file) ~= string.lower(expected) then
-        result = "FAILED"
+    else
+        -- A link to nothing or to a directory is found, and cannot be read.
+        local readable, actual = pcall(digest, file)
+        result = if not readable then "UNREADABLE" elseif actual == string.lower(expected) then "OK" else "FAILED"
     end
     total += 1
     bad += if result == "OK" then 0 else 1

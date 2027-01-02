@@ -40,13 +40,13 @@ name = "destination that exists"
 args = ["template", "app"]
 files = { "template/a.txt" = "a", "app/mine.txt" = "mine" }
 status = 1
-stderr_contains = "fs.mkdir"
+stderr = "app exists already\n"
 
 [[case]]
 name = "missing template"
 args = ["nowhere", "app"]
 status = 1
-stderr_contains = "nowhere"
+stderr = "cannot list nowhere\n"
 
 [[case]]
 name = "name with a space"
@@ -61,14 +61,14 @@ args = ["template", "app"]
 files = { "template/a.txt" = "a" }
 setup = [["ln", "-s", "a.txt", "template/z"]]
 status = 1
-stderr_contains = "template/z is a symlink"
+stderr = "template{sep}z is a symlink, and a template can hold only files and directories\n"
 
 [[case]]
 name = "two names that become equal"
 args = ["template", "app"]
 files = { "template/app" = "1", "template/{{name}}" = "2" }
 status = 1
-stderr_contains = "would both become app{sep}app"
+stderr = "template{sep}app and template{sep}{{name}} would both become app{sep}app\n"
 
 [[case]]
 name = "read-only file with the name in it"
@@ -77,7 +77,7 @@ args = ["template", "app"]
 files = { "template/a.txt" = "a", "template/b.txt" = "{{name}}" }
 setup = [["chmod", "444", "template/b.txt"]]
 status = 1
-stderr_contains = "template/b.txt is read-only"
+stderr = "template{sep}b.txt is read-only, so the name cannot be filled in\n"
 
 [[case]]
 name = "nested .git"

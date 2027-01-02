@@ -3,7 +3,7 @@
 -- Link the dotfiles of a directory into a home directory, and leave everything that exists alone.
 -- Every name that starts with a dot is linked, except `.git`, `.gitignore`, `.gitmodules` and `.DS_Store`.
 -- DOTFILES must be an absolute path, because the links store it. HOME is `$HOME` unless given.
--- Exits with 1 when a name was not linked, and 2 for wrong usage.
+-- Exits with 1 when a name was not linked, and 2 for wrong usage or a DOTFILES or HOME that cannot be listed.
 -- Usage: fino link-dotfiles.luau DOTFILES [HOME]
 -- Replaces: `for f in ~/dotfiles/.[!.]*; do ln -s "$f" ~/; done` (shell) or GNU Stow
 local env = require("@fino/env")
@@ -28,6 +28,8 @@ end
 
 local ignored = {[".git"] = true, [".gitignore"] = true, [".gitmodules"] = true, [".DS_Store"] = true}
 local kept = 0
+if not pcall(fs.list, ctx, dotfiles) then process.exit(ctx, 2, `cannot list {dotfiles}`) end
+if not pcall(fs.list, ctx, home) then process.exit(ctx, 2, `cannot list {home}`) end
 for _, entry in fs.list(ctx, dotfiles) do
     if string.sub(entry.name, 1, 1) == "." and not ignored[entry.name] then
         local target = path.normalize(ctx, path.join(ctx, dotfiles, entry.name))

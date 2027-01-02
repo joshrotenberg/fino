@@ -4,7 +4,8 @@
 -- Values can stand in single or double quotes, on one line. $NAME and \n in a value are kept as they are.
 -- Add --stdin to pass standard input on. It is read to its end first and can have up to 16 MiB. Without it,
 -- input has to be empty: Fino cannot tell a terminal from a pipe, so on a terminal add `< /dev/null`.
--- Exits with the status of COMMAND, and 2 for wrong usage or a mistake in ENV_FILE.
+-- Exits with the status of COMMAND, and 2 for wrong usage, a mistake in ENV_FILE or a COMMAND that
+-- cannot be run.
 -- Usage: fino load-env.luau [--stdin] ENV_FILE COMMAND [ARG ...]
 -- Replaces: `set -a; . ./.env; set +a; npm start` (shell)
 local fs = require("@fino/fs")
@@ -20,7 +21,9 @@ if #argv < 2 then process.exit(ctx, 2, "usage: load-env.luau [--stdin] ENV_FILE 
 local file, command = argv[1], table.move(argv, 2, #argv, 1, {})
 
 local variables: {[string]: string | false} = {}
-for number, line in fs.read_lines(ctx, file) do
+local read, lines = pcall(fs.read_lines, ctx, file)
+if not read then process.exit(ctx, 2, `cannot read {file}`) end
+for number, line in lines do
     -- Some editors start a file with a byte order mark.
     local text = string.gsub(string.gsub(line, "^\u{FEFF}", ""), "^%s*export%s+", "")
     if string.match(text, "^%s*$") or string.match(text, "^%s*#") then
@@ -52,8 +55,10 @@ else
         process.exit(ctx, 2, `standard input is not empty: add --stdin to pass it on to {command[1]}, or < /dev/null for none`)
     end
 end
-local result = process.run(ctx, command, {env = variables, input = input,
-    stdout = "inherit", stderr = "inherit"})
+local ran, result = pcall(function()
+    return process.run(ctx, command, {env = variables, input = input, stdout = "inherit", stderr = "inherit"})
+end)
+if not ran then process.exit(ctx, 2, `cannot run {command[1]}`) end
 if not result.success then
     process.exit(ctx, result.status, `{command[1]} failed with status {result.status}`)
 end

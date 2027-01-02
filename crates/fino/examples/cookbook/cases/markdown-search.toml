@@ -41,3 +41,9 @@ name = "usage"
 args = ["notes"]
 status = 2
 stderr = "usage: markdown-search.luau DIRECTORY WORD...\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere", "word"]
+status = 2
+stderr = "cannot list nowhere\n"

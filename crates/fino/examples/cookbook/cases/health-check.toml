@@ -66,3 +66,9 @@ name = "timeout below zero, after the URL"
 args = ["{http}/", "--timeout", "-1"]
 status = 2
 stderr = "--timeout must be more than 0\n"
+
+[[case]]
+name = "URL that is not one"
+args = ["notaurl"]
+status = 2
+stderr = "notaurl: failed: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"

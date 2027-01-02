@@ -4,6 +4,7 @@
 -- Only the names count, so read the list before you add --delete. `.git` and bare repositories are
 -- skipped, and so is a build directory that holds one or that cannot be read in full. The data of
 -- other tools, such as `.hg` and `.svn`, is not known and not protected.
+-- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
 -- Usage: fino clean-build-dirs.luau [--delete] DIRECTORY
 -- Replaces: `find . -type d \( -name target -o -name node_modules -o -name dist \) -prune -exec rm -rf {} +` (shell)
 local cli = require("@fino/cli")
@@ -40,6 +41,7 @@ local function find(directory: string)
         end
     end
 end
+if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 find(root)
 -- Look through every directory before the first one is deleted.
 local plan: {string} = {}

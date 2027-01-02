@@ -2,6 +2,7 @@
 -- fino: script
 -- List the files not changed for a number of days, oldest first, and delete them on request.
 -- `.git` and bare repositories are skipped.
+-- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
 -- Usage: fino old-files.luau [--delete] DIRECTORY DAYS
 -- Replaces: `find DIRECTORY -type f -mtime +29 -delete` for 30 days, because find rounds down to whole days (shell)
 local cli = require("@fino/cli")
@@ -51,6 +52,7 @@ local function find(directory: string)
         end
     end
 end
+if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 find(root)
 table.sort(old, function(a: File, b: File): boolean
     return if a.modified ~= b.modified then a.modified < b.modified else a.path < b.path

@@ -32,21 +32,21 @@ name = "invalid YAML"
 args = ["posts"]
 files = { "posts/a.md" = "---\ndate: 2026-01-02\ntitle: Tea: a guide\n---\n" }
 status = 1
-stderr_contains = "posts{sep}a.md:3: "
+stderr = "posts{sep}a.md:3: mapping values are not allowed in this context\n"
 
 [[case]]
 name = "no date"
 args = ["posts"]
 files = { "posts/a.md" = "---\ntitle: Hello\n---\n" }
 status = 1
-stderr_contains = "posts{sep}a.md: the front matter needs a date"
+stderr = "posts{sep}a.md: the front matter needs a date such as 2026-01-02\n"
 
 [[case]]
 name = "no posts"
 args = ["posts"]
 files = { "posts/" = "" }
 status = 1
-stderr_contains = "posts: no .md files"
+stderr = "posts: no .md files with front matter\n"
 
 [[case]]
 name = "too many arguments"
@@ -58,3 +58,9 @@ stderr = "usage: front-matter.luau DIRECTORY\n"
 name = "usage"
 status = 2
 stderr = "usage: front-matter.luau DIRECTORY\n"
+
+[[case]]
+name = "directory that is not there"
+args = ["nowhere"]
+status = 1
+stderr = "cannot list nowhere\n"

@@ -5,7 +5,7 @@
 -- modification time and belongs to the user who runs this. Lines that are added during the run are lost.
 -- A log that cannot be compressed is reported and kept. The others are still done.
 -- A run that is killed can leave a `.fino-*` file, or a .gz next to its log: delete them by hand.
--- Exits with 1 when a log cannot be compressed, and 2 for wrong usage.
+-- Exits with 1 when a log cannot be compressed, and 2 for wrong usage or a DIRECTORY that cannot be listed.
 -- Usage: fino gzip-logs.luau [--write] DIRECTORY
 -- Replaces: `gzip logs/*.log && gzip -t logs/*.gz` (shell)
 local cli = require("@fino/cli")
@@ -52,6 +52,7 @@ local function compress(scope: task.Scope, log: string): string
     return `{log}: {#text} -> {#packed} bytes`
 end
 
+if not pcall(fs.list, ctx, directory) then process.exit(ctx, 2, `cannot list {directory}`) end
 local count, failed = 0, 0
 task.scope(ctx, function(scope)
     for _, log in fs.glob(ctx, directory, "*.log") do

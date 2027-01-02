@@ -2,6 +2,7 @@
 -- fino: script
 -- Print commits, added lines and removed lines for each author, most commits first.
 -- Merges are left out. A .mailmap file joins the names of one person.
+-- Exits with 1 when Git fails, such as for a REVISION_RANGE that does not exist.
 -- Usage: fino git-authors.luau [REVISION_RANGE]
 -- Replaces: `git shortlog -sn --no-merges HEAD` and `git log --numstat | awk` (shell)
 local host = require("@fino/host")
@@ -15,7 +16,7 @@ local command = {"git", "log", "--no-merges", "--no-show-signature", "--numstat"
 -- 16 MiB is the most that Fino captures. A longer history needs a REVISION_RANGE.
 local result = process.run(ctx, command, {max_output = 16 * 1024 * 1024})
 if not result.success then
-    error(`git log failed: {result.stderr}`, 0)
+    process.exit(ctx, 1, `git log failed: {string.match(result.stderr or "", "[^\n]*")}`)
 end
 
 type Author = {name: string, commits: number, added: number, removed: number}

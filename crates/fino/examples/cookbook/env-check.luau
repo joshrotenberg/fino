@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- Compare a .env file with its example and name the missing and extra keys.
--- Exits with 1 when a key is missing, and 2 for a line that is not KEY=VALUE.
+-- Exits with 1 when a key is missing, and 2 for a file that cannot be read or a line that is not KEY=VALUE.
 -- Usage: fino env-check.luau [ENV_FILE] [EXAMPLE_FILE]
 -- Replaces: `diff <(cut -d= -f1 .env | sort) <(cut -d= -f1 .env.example | sort)` (Bash)
 local fs = require("@fino/fs")
@@ -14,7 +14,9 @@ local actualFile, exampleFile = argv[1] or ".env", argv[2] or ".env.example"
 
 local function keys(file: string): {string}
     local found: {string} = {}
-    for number, line in fs.read_lines(ctx, file) do
+    local read, lines = pcall(fs.read_lines, ctx, file)
+    if not read then process.exit(ctx, 2, `cannot read {file}`) end
+    for number, line in lines do
         -- Some Windows editors put a byte order mark before the first line.
         local text = string.gsub(string.gsub(line, "^\239\187\191", ""), "^%s*export%s+", "")
         if string.match(text, "^%s*$") == nil and string.match(text, "^%s*#") == nil then

@@ -2,6 +2,7 @@
 -- fino: script
 -- Fetch a URL, and after a 429 or 503 wait as long as the server asks before the next try.
 -- Each request has TIMEOUT_SECONDS to finish, 60 without it. A request that runs out of time is not repeated.
+-- Exits with 1 when it gives up or the request fails, and 2 for wrong usage, such as a malformed URL.
 -- Usage: fino retry-after.luau URL [ATTEMPTS] [TIMEOUT_SECONDS]
 -- Replaces: `curl -fsS --retry 5 URL` (shell)
 local host = require("@fino/host")
@@ -22,15 +23,15 @@ local function delay(headers: {http.Header}): number
         if header.name == "retry-after" then
             local seconds = tonumber(string.match(header.value, "^%d+$"))
             if seconds ~= nil then
-                assert(seconds <= MAX_WAIT, `{url} asks to wait {seconds} s, more than {MAX_WAIT}`)
+                if seconds > MAX_WAIT then process.exit(ctx, 1, `{url} asks to wait {seconds} s, more than {MAX_WAIT}`) end
                 return seconds
             end
             local day, name, year, clock = string.match(header.value, "^%a+, (%d+) (%a%a%a) (%d+) (%d+:%d+:%d+) GMT$")
             local month = string.find("JanFebMarAprMayJunJulAugSepOctNovDec", name or "none", 1, true)
-            assert(month ~= nil, `cannot read the header retry-after: {header.value}`)
-            local at = time.parse_rfc3339(`{year}-{string.format("%02d", month // 3 + 1)}-{day}T{clock}Z`)
+            if month == nil then process.exit(ctx, 1, `cannot read the header retry-after: {header.value}`) end
+            local at = time.parse_rfc3339(`{year}-{string.format("%02d", (month :: number) // 3 + 1)}-{day}T{clock}Z`)
             local wait = math.max(0, math.ceil((at - time.now()) / 1000))
-            assert(wait <= MAX_WAIT, `{url} asks to wait until {time.format_rfc3339(at)}`)
+            if wait > MAX_WAIT then process.exit(ctx, 1, `{url} asks to wait until {time.format_rfc3339(at)}`) end
             return wait
         end
     end
@@ -39,7 +40,7 @@ end
 
 local seconds, status = 0, 0
 for attempt = 1, attempts do
-    task.with_timeout(ctx, seconds + timeout, function()
+    local answered, problem = pcall(task.with_timeout, ctx, seconds + timeout, function(): string
         task.scope(ctx, function(scope)
             scope.wait(seconds)
             local response = http.request(ctx, scope, url)
@@ -48,15 +49,20 @@ for attempt = 1, attempts do
                 seconds = delay(response.headers)
                 return
             end
-            assert(status >= 200 and status <= 299, `GET {url} returned {status}`)
+            if status < 200 or status > 299 then process.exit(ctx, 1, `GET {url} returned {status}`) end
             for chunk in response.read do
                 io.write(ctx, chunk)
             end
         end)
+        return ""
     end)
+    if not answered then
+        local invalid = string.find(tostring(problem), "http: invalid:", 1, true)
+        process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
+    end
     if status ~= 429 and status ~= 503 then
         break
     end
-    assert(attempt < attempts, `GET {url} returned {status} on attempt {attempt}`)
+    if attempt >= attempts then process.exit(ctx, 1, `GET {url} returned {status} on attempt {attempt}`) end
     io.write_error_line(ctx, `attempt {attempt} returned {status}, next in {seconds} s`)
 end

@@ -55,4 +55,22 @@ stderr = "usage: json-get.luau FILE PATH\n"
 name = "missing file"
 args = ["order.json", "items"]
 status = 2
-stderr = "order.json is not a file\n"
+stderr = "cannot read order.json\n"
+
+[[case]]
+name = "link to nothing"
+platforms = ["linux", "macos"]
+args = ["dangling.json", "a"]
+files = { "a.json" = "{}" }
+setup = [["ln", "-s", "nope", "dangling.json"], ["ln", "-s", ".", "here.json"]]
+status = 2
+stderr = "cannot read dangling.json\n"
+
+[[case]]
+name = "link to a directory"
+platforms = ["linux", "macos"]
+args = ["here.json", "a"]
+files = { "a.json" = "{}" }
+setup = [["ln", "-s", "nope", "dangling.json"], ["ln", "-s", ".", "here.json"]]
+status = 2
+stderr = "cannot read here.json\n"

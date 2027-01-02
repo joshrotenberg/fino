@@ -48,8 +48,9 @@ local function countDirectory(directory: string)
         end
     end
 end
-fs.list(ctx, argv[1] or ".") -- A missing DIRECTORY ends the script here.
-countDirectory(argv[1] or ".")
+local root = argv[1] or "."
+if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+countDirectory(root)
 
 local rows: {Count} = {}
 for _, count in counts do table.insert(rows, count) end

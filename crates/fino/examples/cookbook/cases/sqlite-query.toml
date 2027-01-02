@@ -44,13 +44,13 @@ args = ["shop.db", "DELETE FROM items"]
 files = { "items.csv" = "name\ntea\n" }
 setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
 status = 1
-stderr_contains = "query"
+stderr = "SQLite query requires a read-only statement with results on a read-only connection\n"
 
 [[case]]
 name = "missing database"
 args = ["shop.db", "SELECT 1"]
 status = 1
-stderr_contains = "unable to open database file"
+stderr = "unable to open database file: shop.db\n"
 
 [[case]]
 name = "no query"
@@ -71,7 +71,7 @@ args = ["shop.db", "SELECT name, count(*) AS c FROM items GROUP BY name HAVING c
 files = { "items.csv" = "name\ntea\ntea\ncoffee\n" }
 setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
 status = 1
-stderr_contains = "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT)"
+stderr = "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT) in the query\n"
 
 [[case]]
 name = "control character"

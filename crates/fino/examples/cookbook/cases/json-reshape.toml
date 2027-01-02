@@ -18,25 +18,25 @@ name = "array inside the array"
 args = ["a"]
 stdin = '[{"a":1},[]]'
 status = 1
-stderr_contains = "row 2 is not a JSON object"
+stderr = "row 2 is not a JSON object\n"
 
 [[case]]
 name = "number inside the array"
 args = ["a"]
 stdin = '[{"a":1},2]'
 status = 1
-stderr_contains = "row 2 is not a JSON object"
+stderr = "row 2 is not a JSON object\n"
 
 [[case]]
 name = "object instead of an array"
 args = ["a"]
 stdin = '{"a":1}'
 status = 1
-stderr_contains = "input must be a JSON array"
+stderr = "input must be a JSON array\n"
 
 [[case]]
 name = "input over the limit"
 args = ["a"]
 stdin = { repeat = "                ", times = 1048577 }
 status = 1
-stderr_contains = "the input is larger than 16777216 bytes"
+stderr = "cannot read stdin, which can hold 16 MiB at most\n"

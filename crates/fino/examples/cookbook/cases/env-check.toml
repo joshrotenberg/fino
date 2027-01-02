@@ -28,8 +28,8 @@ stderr = ".env:2: expected KEY=VALUE\n"
 
 [[case]]
 name = "no file"
-status = 1
-stderr_contains = ".env"
+status = 2
+stderr = "cannot read .env\n"
 
 [[case]]
 name = "byte order mark"

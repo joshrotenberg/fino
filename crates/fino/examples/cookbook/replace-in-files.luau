@@ -4,7 +4,8 @@
 -- OLD and NEW are plain text, so dots and slashes need no escapes. Binary files, `.git` and
 -- bare repositories are skipped. Every file is read and checked before the first one is written.
 -- Write -- before the arguments when OLD or NEW starts with a dash.
--- Exits with 1 when no file matches, and 2 for wrong usage.
+-- Exits with 1 when no file matches, and 2 for wrong usage, such as a malformed GLOB, or when the
+-- files cannot be listed or changed.
 -- Usage: fino replace-in-files.luau [--write] DIRECTORY GLOB OLD NEW
 -- Replaces: `grep -rlI --exclude-dir=.git --include='*.md' OLD docs | xargs sed -i 's/OLD/NEW/g'` (shell)
 local cli = require("@fino/cli")
@@ -34,7 +35,9 @@ local function isGit(place: string, levels: number): boolean
         or levels > 0 and isGit(path.join(ctx, place, ".."), levels - 1)
 end
 
-local files = fs.glob(ctx, directory, glob)
+if not pcall(fs.list, ctx, directory) then process.exit(ctx, 2, `cannot list {directory}`) end
+local matched, files = pcall(fs.glob, ctx, directory, glob)
+if not matched then process.exit(ctx, 2, `{string.match(tostring(files), "[^\n]+")}`) end
 local plan: {{file: string, text: string, count: number}} = {}
 local total, git = 0, 0
 local known: {[string]: boolean} = {}
@@ -49,7 +52,7 @@ for _, file in files do
         io.write_error_line(ctx, `skipped {file}: it is a binary file`)
     elseif #parts > 1 then
         if assert(fs.metadata(ctx, file)).readonly then
-            error(`{file} is read-only, so no file was changed`, 0)
+            process.exit(ctx, 2, `{file} is read-only, so no file was changed`)
         end
         table.insert(plan, {file = file, text = table.concat(parts, new), count = #parts - 1})
         total += #parts - 1
@@ -63,7 +66,7 @@ end
 for index, step in plan do
     local ok, problem = pcall(function() if write then fs.write(ctx, step.file, step.text) end end)
     if not ok then
-        error(`{string.match(tostring(problem), "[^\n]+")}\nonly the {index - 1} files above were changed`, 0)
+        process.exit(ctx, 2, `{string.match(tostring(problem), "[^\n]+")}\nonly the {index - 1} files above were changed`)
     end
     io.write_line(ctx, `{step.file}: {step.count}`)
 end

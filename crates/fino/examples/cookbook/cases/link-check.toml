@@ -101,3 +101,9 @@ name = "timeout that is too large"
 args = ["--timeout", "1e19", "a.md"]
 status = 2
 stderr = "link-check: --timeout: expected a number of seconds above 0, got '1e19'\nusage: link-check [OPTIONS] FILE...\ntry 'link-check --help'\n"
+
+[[case]]
+name = "file that is not there"
+args = ["gone.md"]
+status = 2
+stderr = "cannot read gone.md\n"

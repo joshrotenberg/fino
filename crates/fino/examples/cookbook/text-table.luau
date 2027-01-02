@@ -1,6 +1,7 @@
 --!strict
 -- fino: script
 -- Turn a CSV file with a header into a Markdown table with even columns.
+-- Exits with 1 when FILE cannot be read or has a bad row, and 2 for wrong usage.
 -- Usage: fino text-table.luau FILE
 -- Replaces: `sed 's/,/ | /g; s/^/| /; s/$/ |/' prices.csv` and a separator row by hand (shell)
 local csv = require("@fino/csv")
@@ -11,13 +12,16 @@ local process = require("@fino/process")
 local ctx, argv = host.arguments(...)
 
 local file = argv[1] or process.exit(ctx, 2, "usage: text-table.luau FILE")
-local rows = csv.decode(fs.read(ctx, file))
-local header = rows[1] or error(`{file} has no header row`)
+local read, text = pcall(fs.read, ctx, file)
+if not read then process.exit(ctx, 1, `cannot read {file}`) end
+local parsed, rows = pcall(csv.decode, text)
+if not parsed then process.exit(ctx, 1, `{file}: {string.match(tostring(rows), "[^\n]+")}`) end
+local header = rows[1] or process.exit(ctx, 1, `{file} has no header row`)
 
 local widths: {number} = {}
 for index, row in rows do
     if #row > #header then
-        error(`{file}: row {index} has {#row} fields, the header has {#header}`)
+        process.exit(ctx, 1, `{file}: row {index} has {#row} fields, the header has {#header}`)
     end
     for column in header do
         -- A bar would start a new cell and a line break would end the table.

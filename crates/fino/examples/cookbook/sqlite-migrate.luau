@@ -2,6 +2,7 @@
 -- fino: script
 -- Apply numbered .sql files to a SQLite database, each one once and in order.
 -- Files are named like 001-create-users.sql. Each one runs in a transaction, so it cannot hold BEGIN, PRAGMA or SELECT.
+-- Exits with 1 when a migration cannot be applied, and 2 for wrong usage.
 -- Usage: fino sqlite-migrate.luau DATABASE DIRECTORY
 -- Replaces: `for f in migrations/*.sql; do sqlite3 app.db < "$f"; done` (shell)
 local fs = require("@fino/fs")
@@ -15,10 +16,13 @@ local usage = "usage: sqlite-migrate.luau DATABASE DIRECTORY"
 if #argv < 2 then process.exit(ctx, 2, usage) end
 local database, directory = argv[1], argv[2]
 local versions: {number}, names: {[number]: string} = {}, {}
+if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
 for _, entry in fs.list(ctx, directory) do
     if string.find(entry.name, "%.sql$") then
-        local version = tonumber(string.match(entry.name, "^%d+")) or error(`{entry.name} does not start with a number`)
-        assert(names[version] == nil, `{names[version]} and {entry.name} have the same number`)
+        local version = tonumber(string.match(entry.name, "^%d+")) or process.exit(ctx, 1, `{entry.name} does not start with a number`)
+        if names[version] ~= nil then
+            process.exit(ctx, 1, `{names[version]} and {entry.name} have the same number`)
+        end
         names[version] = entry.name
         table.insert(versions, version)
     end
@@ -45,18 +49,22 @@ local function run(tx: sqlite.Transaction, name: string)
         end
     end
 end
-sqlite.with_open(ctx, database, function(db)
-    db:execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-    local applied = 0
-    for _, version in versions do
-        if #db:query("SELECT 1 FROM schema_migrations WHERE version = ?", {version}).rows == 0 then
-            db:transaction(function(tx)
-                run(tx, names[version])
-                tx:execute("INSERT INTO schema_migrations VALUES (?, ?)", {version, names[version]})
-            end)
-            io.write_line(ctx, `applied {names[version]}`)
-            applied += 1
+local migrated, problem = pcall(function(): string
+    sqlite.with_open(ctx, database, function(db)
+        db:execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+        local applied = 0
+        for _, version in versions do
+            if #db:query("SELECT 1 FROM schema_migrations WHERE version = ?", {version}).rows == 0 then
+                db:transaction(function(tx)
+                    run(tx, names[version])
+                    tx:execute("INSERT INTO schema_migrations VALUES (?, ?)", {version, names[version]})
+                end)
+                io.write_line(ctx, `applied {names[version]}`)
+                applied += 1
+            end
         end
-    end
-    io.write_line(ctx, `{applied} applied, {#versions - applied} already there`)
+        io.write_line(ctx, `{applied} applied, {#versions - applied} already there`)
+    end)
+    return ""
 end)
+if not migrated then process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`) end

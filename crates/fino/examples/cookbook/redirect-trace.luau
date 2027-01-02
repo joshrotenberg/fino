@@ -1,6 +1,8 @@
 --!strict
 -- fino: script
 -- Show the status and address of each step in a redirect chain.
+-- Exits with 1 when a request fails or the chain does not end, and 2 for wrong usage, such as a
+-- malformed URL.
 -- Usage: fino redirect-trace.luau URL
 -- Replaces: `curl -sIL URL | grep -iE '^(HTTP|location)'` (shell)
 local host = require("@fino/host")
@@ -30,25 +32,31 @@ local function resolve(from: string, location: string): string
     return scheme .. authority .. (string.match(path, "^.*/") or "/") .. target
 end
 
-task.with_timeout(ctx, 30, function()
+local url: string? = first
+local done, problem = pcall(task.with_timeout, ctx, 30, function(): string
     task.scope(ctx, function(scope)
-        local url: string? = first
         local hops = 0
         while url ~= nil do
-            local response = http.request(ctx, scope, url)
+            local address = url :: string
+            local response = http.request(ctx, scope, address)
             response.close()
             io.write_line(ctx, `{response.status} {url}`)
             local following: string? = nil
             for _, header in response.headers do
                 if header.name == "location" and response.status >= 300 and response.status <= 399 then
-                    following = resolve(url, header.value)
+                    following = resolve(address, header.value)
                 end
             end
             url = following
             hops += 1
             if url ~= nil and hops > MAX_HOPS then
-                error(`stopped after {MAX_HOPS} redirects`, 0)
+                process.exit(ctx, 1, `stopped after {MAX_HOPS} redirects`)
             end
         end
     end)
+    return ""
 end)
+if not done then
+    local invalid = string.find(tostring(problem), "http: invalid:", 1, true)
+    process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
+end

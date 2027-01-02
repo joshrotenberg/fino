@@ -44,15 +44,15 @@ stderr = "{http}/jobs/1 was not done in 0.2 s, last job status: \"\", last answe
 name = "no status"
 args = ["{http}/jobs/1"]
 http = [{ path = "/jobs/1", body = "[]" }]
-status = 1
-stderr_contains = '/jobs/1 has no text in the field "status"'
+status = 2
+stderr = "{http}/jobs/1 has no text in the field \"status\"\n"
 
 [[case]]
 name = "error status"
 args = ["{http}/jobs/1"]
 http = [{ path = "/jobs/1", status = 404 }]
-status = 1
-stderr_contains = "/jobs/1 returned 404"
+status = 2
+stderr = "GET {http}/jobs/1 returned 404\n"
 
 [[case]]
 name = "goes on after a server error"
@@ -102,8 +102,8 @@ stderr = "usage: poll-until.luau URL [TIMEOUT_SECONDS] [INTERVAL_SECONDS]\n"
 [[case]]
 name = "URL that is not one"
 args = ["jobs/1"]
-status = 1
-stderr_contains = "@fino/http: invalid: "
+status = 2
+stderr = "jobs/1: @fino/http: invalid: invalid format\n"
 
 [[case]]
 name = "goes on after text that is not JSON"

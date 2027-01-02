@@ -5,7 +5,7 @@
 -- without --write. The directories must not overlap. To make sure of that, a path that starts with
 -- `..` or goes through a link is refused, and so is one full path with one relative path.
 -- A run that is killed can leave a `.fino-copy-*` file in DESTINATION: delete it by hand.
--- Exits with 1 when a read-only file was not copied, and 2 for wrong usage.
+-- Exits with 1 when a read-only file was not copied, and 2 for wrong usage or when nothing can be copied.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
 -- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
 local cli = require("@fino/cli")
@@ -44,6 +44,7 @@ local mixed = (path.join(ctx, "x", source) == source) ~= (path.join(ctx, "x", de
 if mixed or string.sub(a, 1, #b) == b or string.sub(b, 1, #a) == a or isGit(source, 0) or isGit(destination, 40) then
     process.exit(ctx, 2, `{destination} overlaps with {source}, only one is a full path, or one belongs to Git`)
 end
+if not pcall(fs.list, ctx, source) then process.exit(ctx, 2, `cannot list {source}`) end
 -- The whole tree is read and checked before the first copy.
 local plan: {{from: string, to: string, line: string}} = {}
 local readOnly = table.clone(plan)
@@ -53,9 +54,9 @@ for entry in fs.walk(ctx, source) do
     local to = path.join(ctx, destination, file)
     local old = fs.metadata(ctx, to)
     if old ~= nil and old.kind ~= entry.kind then
-        error(`{to} is a {old.kind}, not a {entry.kind}`, 0)
+        process.exit(ctx, 2, `{to} is a {old.kind}, not a {entry.kind}`)
     elseif entry.kind == "directory" and (isGit(entry.path, 0) or isGit(to, 0)) then
-        error(`{file} is a bare Git repository, so nothing was copied: use git clone --mirror`, 0)
+        process.exit(ctx, 2, `{file} is a bare Git repository, so nothing was copied: use git clone --mirror`)
     elseif entry.kind == "file" and fs.read(ctx, entry.path) ~= (if old == nil then nil else fs.read(ctx, to)) then
         local step = {from = entry.path, to = to, line = `{if old == nil then "new" else "changed"}: {file}`}
         table.insert(if old ~= nil and old.readonly then readOnly else plan, step)
