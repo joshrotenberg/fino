@@ -25,6 +25,7 @@ pub(crate) fn assert_refused(address: &SocketAddr) {
                 return;
             }
         }
-        thread::sleep(Duration::from_millis(5));
+        // Slow enough not to fill the queue of a listener that stays open.
+        thread::sleep(Duration::from_millis(20));
     }
 }
