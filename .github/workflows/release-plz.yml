@@ -15,7 +15,7 @@ jobs:
   # and the run of the merged release pull request must not be dropped.
   release:
     # release-plz also accepts a release pull request that is still open.
-    if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -56,7 +56,7 @@ jobs:
           fi
 
   release-pr:
-    if: github.repository == 'joshrotenberg/fino' && github.ref == 'refs/heads/main'
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
