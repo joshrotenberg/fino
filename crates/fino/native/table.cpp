@@ -4,7 +4,7 @@
 // byte to its garbage collector, which uses four of the eight bits and carries
 // the others along. `fino_new_array` also reads the stack and writes a table's
 // array part, so it depends on the size of a value, which LUA_VECTOR_SIZE
-// changes: see `KNOWN_VALUES` in `src/json/marks.rs`. The vendored headers are
+// changes: see `KNOWN_VALUES` in `src/array_marks.rs`. The vendored headers are
 // those of the exact VM that Cargo.toml pins, and build.rs checks the version.
 #include "lobject.h"
 #include "lgc.h"

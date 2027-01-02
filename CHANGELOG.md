@@ -12,6 +12,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- An empty list keeps its mark between `@fino/json`, `@fino/toml` and `@fino/yaml`. `json.encode`, `toml.encode` and `yaml.encode` write `[]` for an empty list that any of the three decoded or made with `array`, where a list from another of the modules was written as `{}`. `json.is_array` returns `true` for each of them. As for a list from `json`, `json.encode` raises an error for one that a script gave a string key.
 - **Breaking:** the Cargo feature `host`, on by default, holds everything that needs an operating system, and `files` in it holds the disk file provider. A build with `default-features = false` now has only the runtime library. For the earlier result, add `features = ["host"]`. [Leave out the operating system](docs/guide/embedding.md#leave-out-the-operating-system)
 
 ## 0.1.0 - 2027-01-01

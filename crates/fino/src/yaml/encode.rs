@@ -8,7 +8,7 @@ use mlua::{Error, Lua, LuaString, Table, Value};
 
 use super::{MAX_BYTES, MAX_DEPTH, MAX_ENTRIES};
 use crate::{
-    InterruptHandle,
+    InterruptHandle, array_marks,
     data_tables::{Shape, ValuePath, shape},
     json::MAX_SAFE_INTEGER,
 };
@@ -16,17 +16,11 @@ use crate::{
 /// Parsers look for the `:` of a key without `?` within 1024 characters.
 const MAX_SIMPLE_KEY: usize = 1000;
 
-pub(super) fn document(
-    lua: &Lua,
-    value: Value,
-    null: &Table,
-    arrays: &Table,
-) -> mlua::Result<LuaString> {
+pub(super) fn document(lua: &Lua, value: Value, null: &Table) -> mlua::Result<LuaString> {
     InterruptHandle::check_active()?;
     let mut encoder = Encoder {
         output: String::new(),
         null,
-        arrays,
         active: HashSet::new(),
         entries: 0,
         pending: 0,
@@ -49,7 +43,6 @@ enum Place {
 struct Encoder<'a> {
     output: String,
     null: &'a Table,
-    arrays: &'a Table,
     active: HashSet<*const c_void>,
     /// Lists, maps and keys, which `yaml.decode` limits.
     entries: usize,
@@ -159,8 +152,7 @@ impl Encoder<'_> {
             return Err(path.error("cyclic table"));
         }
         self.count()?;
-        let marked: Option<bool> = self.arrays.raw_get(table)?;
-        let shape = shape(table, marked.unwrap_or(false)).map_err(|error| match error {
+        let shape = shape(table, array_marks::contains(table)).map_err(|error| match error {
             Error::RuntimeError(message) => path.error(&message),
             other => other,
         })?;

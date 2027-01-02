@@ -26,13 +26,12 @@ files = { "app.toml" = "" }
 stdout = "{}\n"
 
 [[case]]
-name = "warns about an empty list"
+name = "empty list and empty table"
 args = ["app.toml"]
-files = { "app.toml" = "[[user]]\ntags = []\n" }
+files = { "app.toml" = "[[user]]\ntags = []\nmeta = {}\n" }
 stdout = '''
-{"user":[{"tags":{}}]}
+{"user":[{"meta":{},"tags":[]}]}
 '''
-stderr_contains = "warning: user.0.tags is empty and is written as {}"
 
 [[case]]
 name = "syntax error"

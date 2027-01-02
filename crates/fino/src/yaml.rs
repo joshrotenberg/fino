@@ -6,11 +6,7 @@ use input::{LimitedInput, ReadAhead};
 use mlua::{Error, Lua, Table, Value};
 use saphyr_parser::{Event, Marker, Parser, ScalarStyle, Span};
 
-use crate::{
-    InterruptHandle,
-    data_tables::{array_copy, array_marks},
-    json::MAX_SAFE_INTEGER,
-};
+use crate::{InterruptHandle, array_marks, data_tables::array_copy, json::MAX_SAFE_INTEGER};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
@@ -30,17 +26,14 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     };
     let exports = lua.create_table()?;
     exports.raw_set("null", &null)?;
-    let arrays = array_marks(lua, "fino::yaml_arrays")?;
-    let marks = arrays.clone();
     exports.raw_set(
         "array",
-        lua.create_function(move |lua, value| array_copy(lua, value, &marks, "yaml.array"))?,
+        lua.create_function(|lua, value| array_copy(lua, value, "yaml.array"))?,
     )?;
-    let marks = arrays.clone();
     let nothing = null.clone();
     exports.raw_set(
         "encode",
-        lua.create_function(move |lua, value| encode::document(lua, value, &nothing, &marks))?,
+        lua.create_function(move |lua, value| encode::document(lua, value, &nothing))?,
     )?;
     exports.raw_set(
         "decode",
@@ -60,7 +53,6 @@ pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
             Decoder {
                 lua,
                 null: &null,
-                arrays: &arrays,
                 eof,
                 parser: Parser::new(LimitedInput::new(source, &read_ahead)),
                 read_ahead: &read_ahead,
@@ -119,7 +111,6 @@ fn located(at: Marker, message: &str) -> Error {
 struct Decoder<'lua, 'input> {
     lua: &'lua Lua,
     null: &'lua Table,
-    arrays: &'lua Table,
     parser: Parser<'input, LimitedInput<'input>>,
     read_ahead: &'input ReadAhead,
     entries: usize,
@@ -200,7 +191,7 @@ impl<'input> Decoder<'_, 'input> {
             }
             Event::SequenceStart(0, None) => {
                 let array = self.lua.create_table()?;
-                self.arrays.raw_set(&array, true)?;
+                array_marks::insert(&array);
                 for index in 1.. {
                     let (event, span) = self.next()?;
                     if event == Event::SequenceEnd {

@@ -24,7 +24,7 @@ A value in quotes and a block after a vertical bar or `>` are always strings.
 
 Parses one YAML document and returns its value. Maps become tables with string keys, and lists become tables with number keys. The document can also be a list or a single value.
 
-An empty list and an empty map both decode to an empty table, and a script cannot tell them apart. Fino remembers which tables came from lists, so `yaml.encode` writes `[]` or `{}` correctly. `json.encode` does not know this and writes `{}` for both.
+An empty list and an empty map both decode to an empty table, and a script cannot tell them apart. Fino remembers which tables came from lists, so `yaml.encode`, `json.encode` and `toml.encode` write `[]` or `{}` correctly. `json.is_array` from `@fino/json` tells which one a table is.
 
 Map keys are always strings: the key `1` is `"1"` and the key `true` is `"true"`. The merge key `<<` is an ordinary key. Dates stay strings. Null is `yaml.null`, not `nil`.
 
@@ -68,7 +68,7 @@ false	yaml.decode: line 1, column 1: expected one YAML document
 
 Returns `value` as YAML text that ends with a line break. Each map entry and list item gets its own line, and nested ones are indented by two spaces. Map keys are sorted by their bytes, so the same value always gives the same text. Decoding the text gives the same value again.
 
-A table with string keys becomes a map. A table with the keys `1` to `n` becomes a list. An empty table becomes `{}` unless it came from `yaml.array` or from a list in `yaml.decode`. A copy made with `table.clone` loses that mark. An empty list from `json.decode`, `json.array`, `toml.decode` or `toml.array` is written as `{}` too, because only the module that made it knows that it is a list. Pass it through `yaml.array` to write `[]`. A key with the value `nil` is left out. `yaml.null` is written as `null`.
+A table with string keys becomes a map. A table with the keys `1` to `n` becomes a list. An empty table becomes `{}` unless it is marked as a list: `yaml.array`, `json.array` and `toml.array` made it, or `yaml.decode`, `json.decode` or `toml.decode` read it from an empty list. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. `yaml.null` is written as `null`.
 
 Text is written without quotes only when parsers of YAML 1.1 and of YAML 1.2 read it as the same text. Words such as `yes`, `off` and `null`, and all text that starts with a digit, a plus or a minus, such as `1.0` or `2026-12-30`, get double quotes. This includes keys: the key `on` becomes `"on"`, which means the same to a parser. Text with line breaks is written as a block after `|`, or in quotes when a block cannot hold it.
 

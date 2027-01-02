@@ -2,20 +2,8 @@
 //! encoder found a problem.
 use std::fmt::{self, Write};
 
-use crate::InterruptHandle;
+use crate::{InterruptHandle, array_marks};
 use mlua::{Error, Lua, Table, Value};
-
-pub(crate) fn array_marks(lua: &Lua, key: &str) -> mlua::Result<Table> {
-    if let Some(arrays) = lua.named_registry_value(key)? {
-        return Ok(arrays);
-    }
-    let arrays = lua.create_table()?;
-    let meta = lua.create_table()?;
-    meta.raw_set("__mode", "k")?;
-    arrays.set_metatable(Some(meta))?;
-    lua.set_named_registry_value(key, &arrays)?;
-    Ok(arrays)
-}
 
 pub(crate) enum Shape {
     Object,
@@ -61,20 +49,9 @@ pub(crate) fn shape(table: &Table, marked: bool) -> mlua::Result<Shape> {
     }
 }
 
-pub(crate) fn array_copy(
-    lua: &Lua,
-    value: Value,
-    marks: &Table,
-    function: &str,
-) -> mlua::Result<Table> {
-    let array = array_values(lua, value, function)?;
-    marks.raw_set(&array, true)?;
-    Ok(array)
-}
-
-/// A shallow copy of a dense array, or an empty table for nil. The caller
-/// records that the copy is an array.
-pub(crate) fn array_values(lua: &Lua, value: Value, function: &str) -> mlua::Result<Table> {
+/// A shallow copy of a dense array, or an empty table for nil, marked as a
+/// list.
+pub(crate) fn array_copy(lua: &Lua, value: Value, function: &str) -> mlua::Result<Table> {
     InterruptHandle::check_active()?;
     let values = match value {
         Value::Nil => None,
@@ -96,6 +73,7 @@ pub(crate) fn array_values(lua: &Lua, value: Value, function: &str) -> mlua::Res
             array.raw_set(index, values.raw_get::<Value>(index)?)?;
         }
     }
+    array_marks::insert(&array);
     Ok(array)
 }
 

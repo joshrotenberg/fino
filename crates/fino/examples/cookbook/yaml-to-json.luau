@@ -1,7 +1,6 @@
 --!strict
 -- fino: script
 -- Convert a YAML file to JSON, and name the line of a syntax error.
--- An empty YAML list decodes to the same table as an empty map, so it is written as {} with a warning.
 -- `yes`, `no`, `on` and `off` stay text and 010 is 10, where PyYAML gives booleans and 8.
 -- Usage: fino yaml-to-json.luau FILE
 -- Replaces: `python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' < ci.yml` (Python with PyYAML)
@@ -21,26 +20,17 @@ if not ok then
     error(if line then `{file}:{line}:{column}: {problem}` else `{file}: {document}`, 0)
 end
 
-local empty: {string} = {}
 -- yaml.null is a table of its own, which json.encode would write as {"kind":"null"}.
-local function convert(path: string, value: unknown): unknown
+local function convert(value: unknown): unknown
     if value == yaml.null then
         return json.null
-    elseif type(value) ~= "table" then
-        return value
-    elseif next(value) == nil then
-        table.insert(empty, if path == "" then "the document" else path)
+    elseif type(value) ~= "table" or next(value) == nil then
+        return value -- an empty table itself, which knows whether it is a list
     end
     local converted: {[any]: unknown} = {}
     for key, item in value :: {[any]: unknown} do
-        local name = if type(key) == "number" then tostring(key - 1) else key
-        converted[key] = convert(if path == "" then name else `{path}.{name}`, item)
+        converted[key] = convert(item)
     end
     return converted
 end
-local converted = convert("", document)
-table.sort(empty)
-for _, path in empty do
-    io.write_error_line(ctx, `warning: {path} is empty and is written as \{}, also when it is a list`)
-end
-io.write_line(ctx, json.encode(converted))
+io.write_line(ctx, json.encode(convert(document)))

@@ -8,11 +8,7 @@ use mlua::{Error, Lua, Table, Value};
 use serde::Deserialize;
 use toml_parser::parser::{Event, EventKind, RecursionGuard, parse_document};
 
-use crate::{
-    InterruptHandle,
-    data_tables::{array_copy, array_marks},
-    json::MAX_SAFE_INTEGER,
-};
+use crate::{InterruptHandle, array_marks, data_tables::array_copy, json::MAX_SAFE_INTEGER};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_VALUE_DEPTH: u32 = 64;
@@ -21,27 +17,18 @@ const MAX_CONTAINERS: usize = 250_000;
 
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
-    let arrays = array_marks(lua, "fino::toml_arrays")?;
-    let marks = arrays.clone();
-    exports.raw_set(
-        "decode",
-        lua.create_function(move |lua, value| decode(lua, value, &marks))?,
-    )?;
-    let marks = arrays.clone();
+    exports.raw_set("decode", lua.create_function(decode)?)?;
     exports.raw_set(
         "array",
-        lua.create_function(move |lua, value| array_copy(lua, value, &marks, "toml.array"))?,
+        lua.create_function(|lua, value| array_copy(lua, value, "toml.array"))?,
     )?;
-    exports.raw_set(
-        "encode",
-        lua.create_function(move |lua, value| encode::document(lua, value, &arrays))?,
-    )?;
+    exports.raw_set("encode", lua.create_function(encode::document)?)?;
     exports.raw_set("datetime", lua.create_function(encode::datetime)?)?;
     exports.set_readonly(true);
     Ok(exports)
 }
 
-fn decode(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<Table> {
+fn decode(lua: &Lua, value: Value) -> mlua::Result<Table> {
     InterruptHandle::check_active()?;
     let Value::String(text) = value else {
         return Err(Error::runtime("toml.decode expects a string"));
@@ -59,7 +46,7 @@ fn decode(lua: &Lua, value: Value, arrays: &Table) -> mlua::Result<Table> {
     InterruptHandle::check_active()?;
     let parsed = parsed
         .map_err(|error| source_error(source, error.span().map(|s| s.start), error.message()))?;
-    decode_table(lua, arrays, source, parsed.get_ref())
+    decode_table(lua, source, parsed.get_ref())
 }
 
 // A dotted key can create several tables inside one inline table. Count their
@@ -173,23 +160,15 @@ fn source_error(source: &str, offset: Option<usize>, message: &str) -> Error {
     }
 }
 
-fn decode_table(lua: &Lua, arrays: &Table, source: &str, items: &DeTable) -> mlua::Result<Table> {
+fn decode_table(lua: &Lua, source: &str, items: &DeTable) -> mlua::Result<Table> {
     let table = lua.create_table_with_capacity(0, items.len())?;
     for (key, item) in items {
-        table.raw_set(
-            key.get_ref().as_ref(),
-            decode_value(lua, arrays, source, item)?,
-        )?;
+        table.raw_set(key.get_ref().as_ref(), decode_value(lua, source, item)?)?;
     }
     Ok(table)
 }
 
-fn decode_value(
-    lua: &Lua,
-    arrays: &Table,
-    source: &str,
-    item: &Spanned<DeValue>,
-) -> mlua::Result<Value> {
+fn decode_value(lua: &Lua, source: &str, item: &Spanned<DeValue>) -> mlua::Result<Value> {
     InterruptHandle::check_active()?;
     let error = |message| source_error(source, Some(item.span().start), message);
     match item.get_ref() {
@@ -215,11 +194,11 @@ fn decode_value(
         DeValue::Array(items) => {
             let table = lua.create_table_with_capacity(items.len(), 0)?;
             for (index, item) in items.iter().enumerate() {
-                table.raw_set(index + 1, decode_value(lua, arrays, source, item)?)?;
+                table.raw_set(index + 1, decode_value(lua, source, item)?)?;
             }
-            arrays.raw_set(&table, true)?;
+            array_marks::insert(&table);
             Ok(Value::Table(table))
         }
-        DeValue::Table(items) => decode_table(lua, arrays, source, items).map(Value::Table),
+        DeValue::Table(items) => decode_table(lua, source, items).map(Value::Table),
     }
 }

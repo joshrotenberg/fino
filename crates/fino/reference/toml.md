@@ -2,7 +2,7 @@ Read and write TOML documents.
 
 Tables become Luau tables with string keys, and arrays become tables with number keys. Some values need care:
 
-- An empty array and an empty table both decode to an empty Luau table. Fino remembers which tables came from arrays, so `toml.encode` writes `[]` or `{}` correctly. Your script cannot ask which one it has.
+- An empty array and an empty table both decode to an empty Luau table. Fino remembers which tables came from arrays, so `toml.encode`, `json.encode` and `yaml.encode` write `[]` or `{}` correctly. `json.is_array` from `@fino/json` tells which one a table is.
 - TOML has no null. A missing key reads as `nil`.
 - Dates and times decode to strings. Use `toml.datetime` to write one.
 - Whole numbers beyond plus or minus 9007199254740991 raise an error in `toml.decode`.
@@ -47,7 +47,7 @@ false	toml.decode: line 1, column 6: integer exceeds the safe Luau range
 
 Returns `document` as TOML text. Each top-level key starts a new line. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
 
-A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it came from `toml.array` or from an array in `toml.decode`. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. The order of keys is not specified.
+A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it is marked as a list: `toml.array`, `json.array` and `yaml.array` made it, or `toml.decode`, `json.decode` or `yaml.decode` read it from an empty list. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. The order of keys is not specified.
 
 A whole number up to plus or minus 9007199254740991 is written as an integer. A larger one is written as a float, such as `9007199254740992.0`.
 

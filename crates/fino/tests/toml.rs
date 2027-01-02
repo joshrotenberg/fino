@@ -219,12 +219,12 @@ fn encoded_values_have_the_expected_toml_types() -> mlua::Result<()> {
 local toml = require("@fino/toml")
 local json = require("@fino/json")
 local doc = toml.decode("items = []\noptions = {}")
-assert(json.encode(doc.items) == "{}")
+assert(json.encode(doc.items) == "[]")
 local repurposed = toml.decode("list = [1]").list
 table.clear(repurposed)
-assert(toml.encode({list = repurposed}) == "list = []\n" and json.encode(repurposed) == "{}")
+assert(toml.encode({list = repurposed}) == "list = []\n" and json.encode(repurposed) == "[]")
 repurposed.name = "object"
-assert(json.encode(repurposed) == '{"name":"object"}')
+assert(not pcall(json.encode, repurposed))
 doc["."] = "snow 雪\0\r\n\""
 doc.day = toml.datetime("1979-05-27")
 doc.wall = toml.datetime("07:32:00")

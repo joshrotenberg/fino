@@ -29,13 +29,12 @@ files = { "a.yml" = "null\n" }
 stdout = "null\n"
 
 [[case]]
-name = "warns about an empty list"
+name = "empty list and empty map"
 args = ["a.yml"]
-files = { "a.yml" = "jobs:\n  - needs: []\n" }
+files = { "a.yml" = "jobs:\n  - needs: []\n    with: {}\n" }
 stdout = '''
-{"jobs":[{"needs":{}}]}
+{"jobs":[{"needs":[],"with":{}}]}
 '''
-stderr_contains = "warning: jobs.0.needs is empty and is written as {}"
 
 [[case]]
 name = "repeated key"
