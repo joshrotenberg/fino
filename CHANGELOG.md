@@ -6,6 +6,7 @@ Notable changes to Fino. The format follows [Keep a Changelog](https://keepachan
 
 ### Added
 
+- `hash.sha256_file(ctx, path)` returns the SHA-256 digest of a file of any size, and `hash.sha256_hasher()` returns a hasher with `update` and `finish` for data that arrives in pieces. Neither holds the whole of the data in memory. A host that embeds Fino supplies `ctx.fs.sha256_file`, which the disk provider has. [Compute a SHA-256 checksum](docs/guide/text-and-bytes.md#compute-a-sha-256-checksum)
 - `@fino/cli` reads the arguments, options and subcommands of a script. A table describes them, and `cli.parse` returns a typed table, prints the help and reports a wrong command line with status 2. `fino check` knows the type of each value and reports a mistake in the description. [Parse options](docs/guide/arguments.md#parse-options)
 - A [playground](docs/playground.md) on the documentation site. It runs and checks a script in the browser, and the samples that work there have a Run button.
 - `fino` runs, checks, tests, builds and debugs `.taro` files, written in [Taro](https://github.com/fino-run/taro) 0.3.0, a small Lisp that compiles to typed Luau. Taro and Luau modules can require each other, and messages name the lines of the Taro file. In a Taro file, a plain name such as `fs` is the `@fino` module of that name. Where `x.taro` and `x.luau` are in one directory, `require("./x")` now loads the Taro file, also from Luau. With `x.taro` and `x.lua` there, it is an error. [Write a script in Taro](docs/guide/taro.md)

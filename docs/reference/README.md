@@ -45,7 +45,7 @@ Start with [host](host.md), [fs](fs.md) and [process](process.md).
 - [env](env.md): Read environment variables. Exports `get`, `names`.
 - [fs](fs.md): Read, write, copy, move, find and watch files and directories. Exports `read`, `read_bounded`, `read_lines`, `write`, `write_new`, `remove_file`, `copy_file`, `move_file`, `symlink`, `read_link`, `hard_link`, `mkdir`, `rmdir`, `copy_dir`, `metadata`, `list`, `walk`, `temp_dir`, `temp_file`, `glob`, `watch`.
 - [gzip](gzip.md): Compress and decompress bytes in the gzip format. Exports `compress`, `decompress`.
-- [hash](hash.md): Compute SHA-256 digests. Exports `sha256`.
+- [hash](hash.md): Compute SHA-256 digests. Exports `sha256`, `sha256_file`, `sha256_hasher`.
 - [host](host.md): Give a script typed access to its context and command-line arguments. Exports `arguments`.
 - [http](http.md): Make HTTP requests, serve HTTP on the local machine and use WebSockets. Exports `request`, `fetch`, `listen`, `websocket`, `listen_websocket`.
 - [io](io.md): Read standard input and write standard output and standard error. Exports `read`, `read_all`, `read_line`, `write`, `write_line`, `write_error`, `write_error_line`.

@@ -202,3 +202,13 @@ The decoder verifies each member’s CRC32 and uncompressed size before returnin
 local hash = require("@fino/hash")
 assert(hash.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 ```
+
+For a file or for more data, `hash.sha256_file(ctx, path)` returns the digest of a file of any size, and `hash.sha256_hasher()` returns a hasher that takes data in pieces through `update` and gives the digest from `finish`. Neither holds the whole of the data in memory. [Reference](../reference/hash.md)
+
+```luau
+local hash = require("@fino/hash")
+local hasher = hash.sha256_hasher()
+hasher.update("a")
+hasher.update("bc")
+assert(hasher.finish() == hash.sha256("abc"))
+```

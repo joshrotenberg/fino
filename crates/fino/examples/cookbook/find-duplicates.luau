@@ -1,7 +1,7 @@
 --!strict
 -- fino: script
 -- List files with the same content, and the space the extra copies use.
--- Empty files are left out. A file that cannot be read, or is over 1 GiB, is skipped with a message. A directory that cannot be read ends the run.
+-- Empty files are left out. A file that cannot be read is skipped with a message. A directory that cannot be read ends the run.
 -- Usage: fino find-duplicates.luau [DIRECTORY]
 -- Replaces: `find . -type f -size +0 -exec sha256sum {} + | sort | uniq -w64 -D` (shell)
 local array = require("@fino/array")
@@ -21,17 +21,11 @@ for entry in fs.walk(ctx, argv[1] or ".") do
     end
 end
 
--- hash.sha256 takes at most 16 MiB, so a larger file gets one digest for each piece.
-local PIECE = 16 * 1024 * 1024
-local function digests(file: File): string
-    local ok, contents = pcall(fs.read, ctx, file.path)
+local function digest(file: File): string
+    local ok, found = pcall(hash.sha256_file, ctx, file.path)
     if not ok then
-        io.write_error_line(ctx, `skipped {file.path}: {string.match(tostring(contents), "^[^\n]+")}`)
+        io.write_error_line(ctx, `skipped {file.path}: {string.match(tostring(found), "^[^\n]+")}`)
         return file.path
-    end
-    local found = ""
-    for first = 1, #contents, PIECE do
-        found ..= hash.sha256(string.sub(contents, first, first + PIECE - 1))
     end
     return found
 end
@@ -40,7 +34,7 @@ end
 local sets: {{File}} = {}
 for size, sameSize in array.group_by(function(file: File) return file.size end, files) do
     if size > 0 and #sameSize > 1 then
-        for _, set in array.group_by(digests, sameSize) do
+        for _, set in array.group_by(digest, sameSize) do
             if #set > 1 then
                 table.insert(sets, set)
             end

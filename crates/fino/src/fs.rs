@@ -17,7 +17,7 @@ mod temporary;
 mod tree;
 #[cfg(feature = "host")]
 mod watch;
-mod write;
+pub(crate) mod write;
 
 fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))
@@ -318,6 +318,10 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             write::create_new(&path, &contents.as_bytes(), mode)
                 .map_err(|error| path_error("fs.write_new", &path, error))
         })?,
+    )?;
+    provider.raw_set(
+        "sha256_file",
+        lua.create_function(crate::hash::sha256_file)?,
     )?;
     provider.raw_set("mkdir", lua.create_function(mkdir)?)?;
     provider.raw_set("rmdir", lua.create_function(rmdir)?)?;
