@@ -11,18 +11,18 @@ Fino is a standalone Luau runtime for scripting, project automation, and agent t
 
 [Luau](https://luau.org) is a small language based on Lua, with optional types. Fino scripts read files, run commands, call HTTP APIs, use SQLite and handle JSON, CSV, TOML and YAML without installing packages.
 
-**[Read the documentation](https://joshrotenberg.com/fino/)**: guides, a cookbook and a reference page for each module, with search.
+**[Read the documentation](https://fino-run.github.io/fino/)**: guides, a cookbook and a reference page for each module, with search.
 
 ## Install
 
-Archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer are on the [releases page](https://github.com/joshrotenberg/fino/releases). [Install a release](docs/guide/install.md#install-a-release)
+Archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or newer are on the [releases page](https://github.com/fino-run/fino/releases). [Install a release](docs/guide/install.md#install-a-release)
 
 If it has none for your system, or you want the newest changes, build from a checkout with the Rust 1.100.1 toolchain installed through rustup and a native C/C++ toolchain with C++17 support.
 
 <!-- sample: skip="it clones the repository and compiles for several minutes, and CI builds the same package" -->
 
 ```sh
-git clone https://github.com/joshrotenberg/fino
+git clone https://github.com/fino-run/fino
 cd fino
 cargo +1.100.1 build --release --locked -p fino --bin fino
 ```

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.100.1"
 license.workspace = true
 description = "Converts Lua source to Luau for the Fino runtime"
-repository = "https://github.com/joshrotenberg/fino"
+repository = "https://github.com/fino-run/fino"
 
 [dependencies]
 full_moon = { version = "3.1.0", features = ["lua54", "luau"] }

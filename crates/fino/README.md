@@ -12,7 +12,7 @@ A release has archives for macOS 15 arm64 and x86-64 Linux with glibc 2.34 or ne
 LUAU_CXXFLAGS=-DNDEBUG cargo install --locked fino
 ```
 
-[Install guide](https://joshrotenberg.com/fino/guide/install.html)
+[Install guide](https://fino-run.github.io/fino/guide/install.html)
 
 ## Run a script
 
@@ -35,11 +35,11 @@ It prints `12`.
 
 ## Links
 
-- [Documentation](https://joshrotenberg.com/fino/)
-- [Embed Fino in Rust](https://joshrotenberg.com/fino/guide/embedding.html)
-- [Changelog](https://github.com/joshrotenberg/fino/blob/main/CHANGELOG.md)
-- [Source](https://github.com/joshrotenberg/fino)
+- [Documentation](https://fino-run.github.io/fino/)
+- [Embed Fino in Rust](https://fino-run.github.io/fino/guide/embedding.html)
+- [Changelog](https://github.com/fino-run/fino/blob/main/CHANGELOG.md)
+- [Source](https://github.com/fino-run/fino)
 
 ## License
 
-[MIT](https://github.com/joshrotenberg/fino/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/joshrotenberg/fino/blob/main/LICENSE-APACHE), at your option. The crate contains a modified copy of the Luau analyzer under its own MIT license, in `package/luau-analysis`.
+[MIT](https://github.com/fino-run/fino/blob/main/LICENSE-MIT) or [Apache-2.0](https://github.com/fino-run/fino/blob/main/LICENSE-APACHE), at your option. The crate contains a modified copy of the Luau analyzer under its own MIT license, in `package/luau-analysis`.

@@ -213,7 +213,12 @@ fn resolve(source: &str, path: &str) -> Option<String> {
 
 /// `/PATH` for a GitHub link to a file or directory of this repository on `main`.
 fn on_main(link: &str) -> Option<String> {
-    let rest = link.strip_prefix("https://github.com/joshrotenberg/fino/")?;
+    let rest = [
+        "https://github.com/fino-run/fino/",
+        "https://github.com/joshrotenberg/fino/",
+    ]
+    .iter()
+    .find_map(|repository| link.strip_prefix(repository))?;
     ["blob/main/", "tree/main/", "raw/main/"]
         .iter()
         .find_map(|prefix| rest.strip_prefix(prefix))
@@ -307,7 +312,9 @@ fn dead_links_are_reported() {
         [heading](docs/a.md#gone) ![image](gone.png)\n[ref]: gone-ref.md\n\
         <img src=\"gone.svg\">\n[outside](../gone.md)\n\
         [ok](https://github.com/joshrotenberg/fino/blob/main/docs/a.md#twice)\n\
-        [main](https://github.com/joshrotenberg/fino/blob/main/docs/gone.md)\n";
+        [main](https://github.com/joshrotenberg/fino/blob/main/docs/gone.md)\n\
+        [ok](https://github.com/fino-run/fino/blob/main/docs/a.md#twice)\n\
+        [main](https://github.com/fino-run/fino/blob/main/docs/gone.md)\n";
     let page = "## `fs.read` & [Write](x) it\n## Twice\n## Twice\n\
         [ok](#fsread--write-it) [ok](#twice-1) [ok](../README.md#top)\n[dead](#twice-2)\n";
     let documents = BTreeMap::from([
@@ -328,6 +335,9 @@ fn dead_links_are_reported() {
             format!("README.md:13: ../gone.md: {missing}"),
             format!(
                 "README.md:15: https://github.com/joshrotenberg/fino/blob/main/docs/gone.md: {missing}"
+            ),
+            format!(
+                "README.md:17: https://github.com/fino-run/fino/blob/main/docs/gone.md: {missing}"
             ),
             format!("docs/a.md:1: x: {missing}"),
             "docs/a.md:5: #twice-2: no such heading".to_owned(),

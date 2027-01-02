@@ -20,12 +20,12 @@ git_release_draft = true
 git_release_body = """
 Fino is a standalone Luau runtime for scripts, project automation and agent tools. It is a preview: names and options can still change between releases.
 
-[What changed](https://github.com/joshrotenberg/fino/blob/v{{ version }}/CHANGELOG.md) · [Documentation](https://joshrotenberg.com/fino/)
+[What changed](https://github.com/fino-run/fino/blob/v{{ version }}/CHANGELOG.md) · [Documentation](https://fino-run.github.io/fino/)
 
 ## Install
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/joshrotenberg/fino/releases/download/v{{ version }}/fino-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/fino-run/fino/releases/download/v{{ version }}/fino-installer.sh | sh
 ```
 
 | System | Archive |
@@ -33,7 +33,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/joshrotenberg/fino/rele
 | macOS 15 or newer, Apple silicon | `fino-aarch64-apple-darwin.tar.gz` |
 | Linux, x86-64, glibc 2.34 or newer | `fino-x86_64-unknown-linux-gnu.tar.gz` |
 
-`sha256.sum` has the checksums. The macOS binary is not notarized by Apple. [Install guide](https://joshrotenberg.com/fino/guide/install.html)
+`sha256.sum` has the checksums. The macOS binary is not notarized by Apple. [Install guide](https://fino-run.github.io/fino/guide/install.html)
 """
 
 # A dependency of `fino`. Its changes are in the changelog of `fino`, and a tag of
