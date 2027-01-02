@@ -1184,8 +1184,9 @@ fn lock_context(lua: &Lua) -> fino::mlua::Result<fino::mlua::Table> {
 }
 
 const READ_THEN_WRITE: &str = r#"
-    local ctx, path, open, mode, began = ...
+    local ctx, path, open, mode, opened, began = ...
     return ctx.sqlite.with_open(path, function(db)
+        if opened then opened() end
         return db:transaction(function(tx)
             if began then began() end
             local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
@@ -1194,6 +1195,66 @@ const READ_THEN_WRITE: &str = r#"
         end, mode)
     end, open)
 "#;
+
+struct LockWait {
+    seen: i64,
+    releasing: Duration,
+    began: Duration,
+    waited: Duration,
+    times: String,
+}
+
+/// Runs an immediate `READ_THEN_WRITE` while `holder` has the lock. The holder
+/// commits 300 ms after the database has opened, so opening takes none of them.
+fn wait_for_holder(
+    lua: &Lua,
+    ctx: &fino::mlua::Table,
+    work: &Function,
+    path: &str,
+    holder: Connection,
+) -> fino::mlua::Result<LockWait> {
+    let (signal, opening) = std::sync::mpsc::channel();
+    let mark_opened = lua.create_function(move |_, ()| {
+        signal.send(Instant::now()).unwrap();
+        Ok(())
+    })?;
+    let began = Arc::new(OnceLock::new());
+    let slot = Arc::clone(&began);
+    let mark_began = lua.create_function(move |_, ()| {
+        slot.set(Instant::now()).unwrap();
+        Ok(())
+    })?;
+    let released = std::thread::spawn(move || {
+        let opened = opening
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the database did not open");
+        let release = release_after(holder, Duration::from_millis(300));
+        (opened, release.join().unwrap())
+    });
+
+    let immediate = lua.create_table_from([("mode", "immediate")])?;
+    let started = Instant::now();
+    let seen = work.call((ctx, path, Value::Nil, immediate, mark_opened, mark_began))?;
+    let waited = started.elapsed();
+    let (opened, (releasing, done)) = released.join().unwrap();
+
+    let after_start = |at: Instant| at.duration_since(started);
+    let opened = after_start(opened);
+    let releasing = after_start(releasing);
+    let done = after_start(done);
+    let began = after_start(*began.get().expect("the transaction did not begin"));
+    let times = format!(
+        "opened {opened:?}, release began {releasing:?}, release finished {done:?}, \
+         transaction began {began:?}, call returned {waited:?}"
+    );
+    Ok(LockWait {
+        seen,
+        releasing,
+        began,
+        waited,
+        times,
+    })
+}
 
 #[test]
 fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_write_fails_at_once()
@@ -1217,7 +1278,6 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
     for journal in ["DELETE", "WAL"] {
         let disk = visits_database(root.path(), journal)?;
         let path = disk.to_str().unwrap();
-        let immediate = lua.create_table_from([("mode", "immediate")])?;
 
         let holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
         let started = Instant::now();
@@ -1228,41 +1288,41 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
         assert_eq!(kind, "busy", "{journal}");
         assert!(started.elapsed() < Duration::from_secs(2), "{journal}");
 
-        let began = Arc::new(OnceLock::new());
-        let slot = Arc::clone(&began);
-        let mark = lua.create_function(move |_, ()| {
-            slot.set(Instant::now()).unwrap();
-            Ok(())
-        })?;
-
-        let released = release_after(holder, Duration::from_millis(300));
-        let started = Instant::now();
-        let seen: i64 = work.call((&ctx, path, Value::Nil, immediate, mark))?;
-        let waited = started.elapsed();
-        let (releasing, done) = released.join().unwrap();
-        let after_start = |at: Instant| at.duration_since(started);
-        let releasing = after_start(releasing);
-        let done = after_start(done);
-        let began = after_start(*began.get().expect("the transaction did not begin"));
-        let times = format!(
-            "{journal}: release began {releasing:?}, release finished {done:?}, \
-             transaction began {began:?}, call returned {waited:?}"
-        );
+        let wait = wait_for_holder(&lua, &ctx, &work, path, holder)?;
+        let times = format!("{journal}: {}", wait.times);
         println!("{times}");
         // The script read the holder's committed row before it wrote its own.
-        assert_eq!(seen, 1, "{journal}");
-        assert!(waited >= Duration::from_millis(150), "{times}");
-        // The limit counts from the release, not from the call: SQLite polls in
-        // steps of a few milliseconds, but opening and committing depend on the
-        // disk. The transaction can begin before the holder's COMMIT returns.
-        assert!(began >= releasing, "{times}");
-        assert!(
-            began.saturating_sub(done) < Duration::from_secs(1),
-            "{times}"
-        );
+        assert_eq!(wait.seen, 1, "{journal}");
+        assert!(wait.waited >= Duration::from_millis(150), "{times}");
+        assert!(wait.began >= wait.releasing, "{times}");
         let rows: i64 =
             Connection::open(&disk)?.query_row("SELECT count(*) FROM visits", [], |r| r.get(0))?;
         assert_eq!(rows, 2, "{journal}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_waiting_transaction_begins_soon_after_the_lock_is_free()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let lua = Lua::new();
+    let ctx = lock_context(&lua)?;
+    let work = lua.load(READ_THEN_WRITE).into_function()?;
+    for journal in ["DELETE", "WAL"] {
+        let disk = visits_database(root.path(), journal)?;
+        // The holder writes nothing, so its COMMIT only unlocks and the time
+        // before it is the release.
+        let holder = Connection::open(&disk)?;
+        holder.execute_batch("BEGIN IMMEDIATE")?;
+        let wait = wait_for_holder(&lua, &ctx, &work, disk.to_str().unwrap(), holder)?;
+        let times = format!("{journal}: {}", wait.times);
+        println!("{times}");
+        let after = wait.began.checked_sub(wait.releasing);
+        assert!(
+            after.is_some_and(|after| after < Duration::from_secs(1)),
+            "{times}"
+        );
     }
     Ok(())
 }
