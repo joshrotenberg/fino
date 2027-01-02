@@ -2,7 +2,7 @@ THIRD-PARTY NOTICES
 
 The Fino playground module for wasm32-unknown-emscripten contains or was built with the
 third-party components below. Fino's own license is in LICENSE, LICENSE-MIT and
-LICENSE-APACHE at https://github.com/joshrotenberg/fino.
+LICENSE-APACHE at https://github.com/fino-run/fino.
 
 Each component names the numbered texts that apply to it. The texts follow the list
 and are copied unchanged from the named sources, except that the report of the Rust
@@ -334,19 +334,19 @@ scopeguard 1.2.0
   Source: https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate
   Texts: 8, 95
 
-serde 1.0.229
+serde 1.0.230
   License: MIT OR Apache-2.0
-  Source: https://static.crates.io/crates/serde/serde-1.0.229.crate
+  Source: https://static.crates.io/crates/serde/serde-1.0.230.crate
   Texts: 1, 42
 
-serde_core 1.0.229
+serde_core 1.0.230
   License: MIT OR Apache-2.0
-  Source: https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate
+  Source: https://static.crates.io/crates/serde_core/serde_core-1.0.230.crate
   Texts: 1, 42
 
-serde_derive 1.0.229
+serde_derive 1.0.230
   License: MIT OR Apache-2.0
-  Source: https://static.crates.io/crates/serde_derive/serde_derive-1.0.229.crate
+  Source: https://static.crates.io/crates/serde_derive/serde_derive-1.0.230.crate
   Texts: 1, 42
 
 serde_json 1.0.157

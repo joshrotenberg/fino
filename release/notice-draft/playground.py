@@ -19,7 +19,7 @@ TARGET = "wasm32-unknown-emscripten"
 PLAYGROUND = ("fino-playground", ["--manifest-path", "crates/fino-playground/Cargo.toml"])
 SUBJECT = ["The Fino playground module for {stem} contains or was built with the",
            "third-party components below. Fino's own license is in LICENSE, LICENSE-MIT and",
-           "LICENSE-APACHE at https://github.com/joshrotenberg/fino."]
+           "LICENSE-APACHE at https://github.com/fino-run/fino."]
 RUST_STD_SHA256 = "d5fa5823f4c8e272ed91f97b49c4d7845f8943e03db48925f980146192266452"
 EMSCRIPTEN_VERSION = "4.0.23"
 EMSCRIPTEN = "https://github.com/emscripten-core/emscripten/blob/7a5d93b50f6a3a35e85a0d2fc9e667b8498e6aed"
