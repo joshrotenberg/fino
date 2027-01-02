@@ -2,7 +2,7 @@
 //! The scripts of `examples/rex-duo` against a stand-in for the `rex` command.
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -13,7 +13,11 @@ fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/rex-duo")
 }
 
-/// A directory with the stand-in on its path, and the programs that run in it.
+/// The tools that the stand-in and the test programs call.
+const TOOLS: [&str; 7] = ["cat", "mv", "rm", "sleep", "tail", "touch", "wc"];
+
+/// A directory with the stand-in and the programs that run in it. Its `bin` is
+/// their whole path, so no `rex`, `claude` or `codex` of the machine is on it.
 struct Desk {
     dir: TempDir,
     delay: &'static str,
@@ -27,7 +31,20 @@ impl Desk {
         }
         fs::copy(example().join("stand-in/rex"), dir.path().join("bin/rex")).unwrap();
         fs::copy(example().join("rex.luau"), dir.path().join("work/rex.luau")).unwrap();
+        let inherited = env::var_os("PATH").unwrap();
+        for tool in TOOLS {
+            let found = env::split_paths(&inherited)
+                .map(|directory| directory.join(tool))
+                .find(|path| path.is_file())
+                .unwrap_or_else(|| panic!("{tool} is not on PATH"));
+            let found = std::path::absolute(found).unwrap();
+            symlink(found, dir.path().join("bin").join(tool)).unwrap();
+        }
         Self { dir, delay }
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.dir.path().join("bin")
     }
 
     /// Run `body` before the stand-in at each call.
@@ -44,12 +61,10 @@ impl Desk {
     }
 
     fn fino(&self, args: &[&str]) -> Output {
-        let bin = self.dir.path().join("bin");
-        let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap());
         Command::new(env!("CARGO_BIN_EXE_fino"))
             .args(args)
             .current_dir(self.dir.path().join("work"))
-            .env("PATH", path)
+            .env("PATH", self.bin())
             .env("REX_STAND_IN", self.dir.path().join("state"))
             .env("REX_STAND_IN_DELAY", self.delay)
             .output()
@@ -106,10 +121,12 @@ end)
 
 #[test]
 fn the_scripts_pass_the_checker() {
+    let desk = Desk::new("0");
     for file in ["rex.luau", "duo.luau"] {
         let output = Command::new(env!("CARGO_BIN_EXE_fino"))
             .args(["check", file])
             .current_dir(example())
+            .env("PATH", desk.bin())
             .output()
             .unwrap();
         assert!(output.status.success(), "{file}: {output:?}");
