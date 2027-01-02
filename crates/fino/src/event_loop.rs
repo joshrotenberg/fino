@@ -272,6 +272,11 @@ impl EventLoop {
 
     /// Deliver pending work, waiting up to `timeout` for some to arrive.
     /// `pending` reports wake-ups that already reached the caller's queue.
+    ///
+    /// It can return before `timeout` has passed with nothing to deliver: the
+    /// fraction above whole milliseconds is not waited for, and the system's
+    /// timer can end a wait early. A caller with a deadline checks it and waits
+    /// again, as `wait` in `task_clock.rs` does.
     pub(crate) fn turn(&self, timeout: Duration, pending: impl Fn() -> bool) {
         // A handler never re-enters the loop. Skip the turn if a host does.
         let Ok(mut events) = self.events.try_borrow_mut() else {
@@ -683,230 +688,40 @@ mod tests {
     #[test]
     fn a_short_timeout_returns_close_to_its_deadline() -> io::Result<()> {
         let event_loop = EventLoop::current()?;
+        let timeout = Duration::from_micros(2500);
         // Take the best of a few attempts so a loaded machine cannot fail it.
-        let best = (0..20)
+        // A turn can return early, so wait again until the time has passed, as
+        // `wait` in `task_clock.rs` does.
+        let (best, turns) = (0..20)
             .map(|_| {
                 let started = Instant::now();
-                event_loop.turn(Duration::from_micros(2500), || false);
-                event_loop.turn(
-                    Duration::from_micros(2500).saturating_sub(started.elapsed()),
-                    || false,
-                );
-                started.elapsed()
+                let mut turns = 0_u32;
+                while started.elapsed() < timeout {
+                    event_loop.turn(timeout.saturating_sub(started.elapsed()), || false);
+                    turns += 1;
+                }
+                (started.elapsed(), turns)
             })
             .min()
             .unwrap();
-        // Never early. How late depends on the system's timer granularity
-        // and load, so the upper bound only rules out a lost wake-up.
-        assert!(best >= Duration::from_micros(2500), "{best:?}");
+        // How late depends on the system's timer granularity and load, so the
+        // bound only rules out a lost wake-up. Many turns mean a loop that
+        // spins instead of sleeping.
         assert!(best < Duration::from_millis(100), "{best:?}");
-        Ok(())
-    }
-
-    // TEMPORARY (#430): measurements for the Windows job. Remove before review.
-    #[cfg(windows)]
-    fn timer_resolution() -> String {
-        #[link(name = "ntdll")]
-        unsafe extern "system" {
-            fn NtQueryTimerResolution(coarsest: *mut u32, finest: *mut u32, now: *mut u32) -> i32;
-        }
-        let (mut coarsest, mut finest, mut now) = (0u32, 0u32, 0u32);
-        // SAFETY: the call only writes the three values it is given.
-        let status = unsafe { NtQueryTimerResolution(&mut coarsest, &mut finest, &mut now) };
-        format!("status {status}, coarsest {coarsest}, finest {finest}, current {now} (100ns)")
-    }
-
-    #[cfg(not(windows))]
-    fn timer_resolution() -> String {
-        "not Windows".to_string()
-    }
-
-    /// One line for `(elapsed, asked)` samples, in microseconds.
-    fn stats(name: &str, samples: &[(Duration, Duration)]) -> String {
-        if samples.is_empty() {
-            return format!("{name}: n=0\n");
-        }
-        let micros = |d: Duration| d.as_secs_f64() * 1e6;
-        let mut sorted: Vec<Duration> = samples.iter().map(|sample| sample.0).collect();
-        sorted.sort();
-        let at = |q: usize| micros(sorted[(sorted.len() - 1) * q / 100]);
-        let early: Vec<Duration> = samples
-            .iter()
-            .filter(|(elapsed, asked)| elapsed < asked)
-            .map(|(elapsed, asked)| *asked - *elapsed)
-            .collect();
-        format!(
-            "{name}: n={} min={:.1} p1={:.1} p50={:.1} p99={:.1} max={:.1} early={} worst={:.1}\n",
-            samples.len(),
-            at(0),
-            at(1),
-            at(50),
-            at(99),
-            at(100),
-            early.len(),
-            early.iter().max().map_or(0.0, |d| micros(*d)),
-        )
-    }
-
-    fn measure_raw(report: &mut String) -> io::Result<()> {
-        const SAMPLES: usize = 500;
-        let mut poll = Poll::new()?;
-        let _waker = Waker::new(poll.registry(), WAKE)?;
-        let mut events = Events::with_capacity(8);
-        for asked in [
-            Duration::from_millis(1),
-            Duration::from_millis(2),
-            Duration::ZERO,
-        ] {
-            let mut samples = Vec::new();
-            let mut with_events = 0;
-            for _ in 0..SAMPLES {
-                let started = Instant::now();
-                poll.poll(&mut events, Some(asked))?;
-                samples.push((started.elapsed(), asked));
-                with_events += usize::from(!events.is_empty());
-            }
-            report.push_str(&stats(&format!("mio poll {asked:?}"), &samples));
-            report.push_str(&format!("  polls with events: {with_events}\n"));
-        }
-        for asked in [100, 500, 900].map(Duration::from_micros) {
-            let samples: Vec<_> = (0..SAMPLES)
-                .map(|_| {
-                    let started = Instant::now();
-                    thread::sleep(asked);
-                    (started.elapsed(), asked)
-                })
-                .collect();
-            report.push_str(&stats(&format!("thread::sleep {asked:?}"), &samples));
-        }
-        Ok(())
-    }
-
-    fn measure_turns(report: &mut String) -> io::Result<()> {
-        const SAMPLES: usize = 1000;
-        let asked = Duration::from_micros(2500);
-        let event_loop = EventLoop::current()?;
-        let (mut first, mut left) = (Vec::new(), Vec::new());
-        let (mut none, mut sleep, mut poll, mut poll_whole) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let (mut total, mut after_none, mut after_sleep, mut after_poll) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..SAMPLES {
-            let started = Instant::now();
-            event_loop.turn(asked, || false);
-            let one = started.elapsed();
-            let remaining = asked.saturating_sub(started.elapsed());
-            let again = Instant::now();
-            event_loop.turn(remaining, || false);
-            let two = again.elapsed();
-            let sum = (started.elapsed(), asked);
-            first.push((one, asked));
-            left.push((remaining, Duration::ZERO));
-            total.push(sum);
-            if remaining.is_zero() {
-                none.push((two, remaining));
-                after_none.push(sum);
-            } else if remaining < MILLISECOND {
-                sleep.push((two, remaining));
-                after_sleep.push(sum);
-            } else {
-                poll.push((two, remaining));
-                let whole = Duration::from_millis(remaining.as_millis() as u64);
-                poll_whole.push((two, whole));
-                after_poll.push(sum);
-            }
-        }
-        report.push_str(&stats("turn 1 (2500us)", &first));
-        let first_whole: Vec<_> = first
-            .iter()
-            .map(|sample| (sample.0, Duration::from_millis(2)))
-            .collect();
-        report.push_str(&stats("turn 1 vs its whole 2ms", &first_whole));
-        report.push_str(&stats("remaining passed to turn 2", &left));
-        report.push_str(&stats("turn 2, nothing left", &none));
-        report.push_str(&stats("turn 2, sleep branch (<1ms), vs remaining", &sleep));
-        report.push_str(&stats("turn 2, poll branch (>=1ms), vs remaining", &poll));
-        report.push_str(&stats(
-            "turn 2, poll branch (>=1ms), vs whole ms",
-            &poll_whole,
-        ));
-        report.push_str(&stats("sum, nothing left", &after_none));
-        report.push_str(&stats("sum, after sleep branch", &after_sleep));
-        report.push_str(&stats("sum, after poll branch", &after_poll));
-        report.push_str(&stats("sum, all", &total));
-        Ok(())
-    }
-
-    #[cfg(feature = "host")]
-    fn measure_script(report: &mut String) -> mlua::Result<()> {
-        let lua = mlua::Lua::new();
-        let ctx = crate::standard_context(&lua, crate::InterruptHandle::default())?;
-        let origin = Instant::now();
-        let micros = lua.create_function(move |_, ()| Ok(origin.elapsed().as_secs_f64() * 1e6))?;
-        let lines: String = crate::load_inline(
-            &lua,
-            crate::InlineLanguage::Luau,
-            r#"
-local ctx, micros = ...
-local task = require("@fino/task")
-local out = {}
-local function measure(name: string, ms: number, wait: () -> number)
-    local asked = ms / 1000
-    local byClock, byInstant, worstClock, worstInstant = 0, 0, 0, 0
-    for _ = 1, 400 do
-        local before = micros()
-        local waited = wait()
-        local real = micros() - before
-        if waited < asked then
-            byClock += 1
-            worstClock = math.max(worstClock, (asked - waited) * 1e9)
-        end
-        if real < ms * 1000 then
-            byInstant += 1
-            worstInstant = math.max(worstInstant, ms * 1000 - real)
-        end
-    end
-    table.insert(out, `{name} {ms}ms: n=400 early by task clock={byClock} worst={worstClock}ns; early by Instant={byInstant} worst={worstInstant}us`)
-end
-for _, ms in {1.5, 2.5, 4.5} do
-    task.scope(ctx, function(scope)
-        measure("scope.wait", ms, function()
-            return scope.wait(ms / 1000)
-        end)
-    end)
-    measure("clock.wait_until", ms, function()
-        local started = ctx.task.now()
-        ctx.task.wait_until(started + ms / 1000)
-        return ctx.task.now() - started
-    end)
-end
-return table.concat(out, "\n")
-"#,
-        )?
-        .call((ctx, micros))?;
-        report.push_str(&lines);
-        report.push('\n');
+        assert!(turns <= 4, "{turns} turns in {best:?}");
         Ok(())
     }
 
     #[test]
-    #[cfg(feature = "host")]
-    fn zz_temporary_measure_short_waits() -> Result<(), Box<dyn std::error::Error>> {
-        if !cfg!(windows) {
-            return Ok(());
+    fn a_timeout_under_a_millisecond_is_never_early() -> io::Result<()> {
+        let event_loop = EventLoop::current()?;
+        let timeout = Duration::from_micros(500);
+        for _ in 0..20 {
+            let started = Instant::now();
+            event_loop.turn(timeout, || false);
+            let elapsed = started.elapsed();
+            assert!(elapsed >= timeout, "{elapsed:?}");
         }
-        let mut report = String::new();
-        // The first round runs beside the other tests, the second after them.
-        for (round, pause) in [("beside other tests", 0), ("after 60s", 60)] {
-            thread::sleep(Duration::from_secs(pause));
-            report.push_str(&format!(
-                "== {round}; timer resolution: {}\n",
-                timer_resolution()
-            ));
-            measure_raw(&mut report)?;
-            measure_turns(&mut report)?;
-            measure_script(&mut report)?;
-        }
-        panic!("#430 measurements\n{report}");
+        Ok(())
     }
 }
