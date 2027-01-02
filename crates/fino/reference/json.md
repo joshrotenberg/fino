@@ -4,7 +4,7 @@ Encoding and decoding each work on whole documents up to 16 MiB. Nesting is limi
 
 ## encode
 
-Returns `value` as compact JSON text, without spaces or line breaks. A table with string keys becomes an object. A table with the keys `1` to `n` becomes an array. An empty table becomes `{}`. It becomes `[]` when it is marked as a list: `json.array`, `toml.array` and `yaml.array` made it, or `json.decode`, `toml.decode` or `yaml.decode` read it from an empty list. A copy made with `table.clone` loses that mark. A key with the value `nil` is absent from the table, so it is absent from the output.
+Returns `value` as compact JSON text, without spaces or line breaks. A table with string keys becomes an object. A table with the keys `1` to `n` becomes an array. An empty table becomes `{}`. It becomes `[]` when it is marked as a list: `json.array`, `toml.array` and `yaml.array` mark what they return, and `json.decode`, `toml.decode` and `yaml.decode` mark each list that they read. A list keeps its mark when the script empties it. A copy made with `table.clone` loses the mark. A key with the value `nil` is absent from the table, so it is absent from the output.
 
 The keys of every object, nested ones included, are sorted by the bytes of their UTF-8 text, which is the order of `table.sort`: `"B"` comes before `"a"`, and `"item10"` before `"item2"`. Equal values always give the same text. No option turns the order off. To write another order, build the object's text from the encoded parts.
 

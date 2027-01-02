@@ -47,7 +47,7 @@ false	toml.decode: line 1, column 6: integer exceeds the safe Luau range
 
 Returns `document` as TOML text. Each top-level key starts a new line. Nested tables are written inline, as `{port = 8080}`, and not as `[server]` sections. Strings with line breaks use the multi-line form. An empty document gives an empty string.
 
-A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it is marked as a list: `toml.array`, `json.array` and `yaml.array` made it, or `toml.decode`, `json.decode` or `yaml.decode` read it from an empty list. A copy made with `table.clone` loses that mark. A key with the value `nil` is left out. The order of keys is not specified.
+A table with the keys `1` to `n` becomes an array. An empty table becomes `{}` unless it is marked as a list: `toml.array`, `json.array` and `yaml.array` mark what they return, and `toml.decode`, `json.decode` and `yaml.decode` mark each list that they read. A list keeps its mark when the script empties it. A copy made with `table.clone` loses the mark. A key with the value `nil` is left out. The order of keys is not specified.
 
 A whole number up to plus or minus 9007199254740991 is written as an integer. A larger one is written as a float, such as `9007199254740992.0`.
 

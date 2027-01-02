@@ -115,6 +115,19 @@ for _, target in targets do
     end
 end
 
+-- A TOML document is a table with string keys, so a list cannot be one.
+assert(toml.encode({}) == "")
+local lists: {[string]: any} = {
+    ["json.decode"] = json.decode("[]"),
+    ["yaml.decode"] = yaml.decode("[]"),
+    ["json.array"] = json.array(),
+    ["yaml.array"] = yaml.array(),
+}
+for name, list in lists do
+    local ok, message = pcall(toml.encode, list)
+    assert(not ok and string.find(tostring(message), "toml.encode expects a string-keyed document", 1, true) ~= nil, name)
+end
+
 local result = "empty lists and empty maps kept between json, toml and yaml"
 print(result)
 return result
