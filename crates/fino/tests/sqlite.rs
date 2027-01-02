@@ -3,6 +3,7 @@
 use std::{
     path::Path,
     process::Command,
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -1163,10 +1164,16 @@ fn hold_write_lock(disk: &Path, begin: &str) -> rusqlite::Result<Connection> {
     Ok(holder)
 }
 
-fn release_after(holder: Connection, wait: Duration) -> std::thread::JoinHandle<()> {
+/// Commits after `wait` and returns the times just before and just after the commit.
+fn release_after(
+    holder: Connection,
+    wait: Duration,
+) -> std::thread::JoinHandle<(Instant, Instant)> {
     std::thread::spawn(move || {
         std::thread::sleep(wait);
+        let before = Instant::now();
         holder.execute_batch("COMMIT").unwrap();
+        (before, Instant::now())
     })
 }
 
@@ -1177,9 +1184,11 @@ fn lock_context(lua: &Lua) -> fino::mlua::Result<fino::mlua::Table> {
 }
 
 const READ_THEN_WRITE: &str = r#"
-    local ctx, path, open, mode = ...
+    local ctx, path, open, mode, opened, began = ...
     return ctx.sqlite.with_open(path, function(db)
+        if opened then opened() end
         return db:transaction(function(tx)
+            if began then began() end
             local seen = tx:query("SELECT count(*) FROM visits").rows[1][1]
             tx:execute("INSERT INTO visits VALUES ('script', ?1)", {seen})
             return seen
@@ -1209,7 +1218,6 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
     for journal in ["DELETE", "WAL"] {
         let disk = visits_database(root.path(), journal)?;
         let path = disk.to_str().unwrap();
-        let immediate = lua.create_table_from([("mode", "immediate")])?;
 
         let holder = hold_write_lock(&disk, "BEGIN IMMEDIATE")?;
         let started = Instant::now();
@@ -1220,18 +1228,58 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
         assert_eq!(kind, "busy", "{journal}");
         assert!(started.elapsed() < Duration::from_secs(2), "{journal}");
 
-        let released = release_after(holder, Duration::from_millis(300));
+        let (signal, opening) = std::sync::mpsc::channel();
+        let signal = Arc::new(Mutex::new(Some(signal)));
+        let slot = Arc::clone(&signal);
+        let mark_opened = lua.create_function(move |_, ()| {
+            let signal = slot.lock().unwrap().take().expect("opened twice");
+            signal.send(Instant::now()).unwrap();
+            Ok(())
+        })?;
+        let began = Arc::new(OnceLock::new());
+        let slot = Arc::clone(&began);
+        let mark_began = lua.create_function(move |_, ()| {
+            slot.set(Instant::now()).unwrap();
+            Ok(())
+        })?;
+        let immediate = lua.create_table_from([("mode", "immediate")])?;
+        // The holder's 300 ms start once the script has opened the database,
+        // or once the sender is gone without that.
+        let released = std::thread::spawn(move || {
+            let opened = opening.recv().ok();
+            let release = release_after(holder, Duration::from_millis(300));
+            (opened, release.join().unwrap())
+        });
+
         let started = Instant::now();
-        let seen: i64 = work.call((&ctx, path, Value::Nil, immediate))?;
-        let waited = started.elapsed();
-        released.join().unwrap();
-        // The script read the holder's committed row before it wrote its own.
-        assert_eq!(seen, 1, "{journal}");
-        assert!(
-            waited >= Duration::from_millis(150),
-            "{journal}: {waited:?}"
+        let seen: fino::mlua::Result<i64> =
+            work.call((&ctx, path, Value::Nil, immediate, mark_opened, mark_began));
+        let returned = started.elapsed();
+        // A script that failed before it opened has left the sender here.
+        signal.lock().unwrap().take();
+        let (opened, (releasing, done)) = released.join().unwrap();
+
+        let after_start = |at: Instant| at.duration_since(started);
+        let opened = opened.map(after_start);
+        let releasing = after_start(releasing);
+        let done = after_start(done);
+        let began = began.get().copied().map(after_start);
+        let times = format!(
+            "{journal}: opened {opened:?}, release began {releasing:?}, release finished \
+             {done:?}, transaction began {began:?}, call returned {returned:?}"
         );
-        assert!(waited < Duration::from_secs(4), "{journal}: {waited:?}");
+        println!("{times}");
+        // No upper limit: a wait that outlasts the default busy_timeout of 5 s
+        // fails the call with busy, and it can only succeed after the release.
+        let seen = seen.map_err(|error| format!("{times}: {error}"))?;
+        // The script read the holder's committed row before it wrote its own.
+        assert_eq!(seen, 1, "{times}");
+        let opened = opened.expect("the database did not open");
+        assert!(
+            returned.saturating_sub(opened) >= Duration::from_millis(150),
+            "{times}"
+        );
+        assert!(began.is_some_and(|began| began >= releasing), "{times}");
         let rows: i64 =
             Connection::open(&disk)?.query_row("SELECT count(*) FROM visits", [], |r| r.get(0))?;
         assert_eq!(rows, 2, "{journal}");
