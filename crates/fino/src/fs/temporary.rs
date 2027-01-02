@@ -43,7 +43,7 @@ pub(super) fn file(_: &Lua, (owner, parent): (AnyUserData, Value)) -> mlua::Resu
 }
 
 fn resolve_parent(value: &Value, operation: &str) -> mlua::Result<PathBuf> {
-    InterruptHandle::check_active()?;
+    InterruptHandle::check_cleanup_active()?;
     let path = if value.is_nil() {
         env::temp_dir()
     } else {

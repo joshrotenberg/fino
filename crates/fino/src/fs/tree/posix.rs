@@ -40,7 +40,7 @@ pub(in crate::fs) fn copy_dir(
         ))
     };
     let fd_failure = |error: rustix::io::Errno| failure(error.into());
-    InterruptHandle::check_active()?;
+    InterruptHandle::check_cleanup_active()?;
     let (source_dir, destination) = prepare(source, destination, overwrite).map_err(failure)?;
     let parent = destination
         .parent()
@@ -62,7 +62,7 @@ pub(in crate::fs) fn copy_dir(
     }];
     let mut directory_modes = Vec::new();
     while let Some(directory) = stack.last_mut() {
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         let Some(entry) = directory.source.next() else {
             let finished = stack.pop().expect("visited directory");
             let mode = Mode::from_raw_mode(finished.stat.st_mode).bits() & 0o777;
@@ -110,6 +110,8 @@ pub(in crate::fs) fn copy_dir(
                 }
                 let mut target = fs::File::create_new(&output).map_err(failure)?;
                 write::copy_regular_file(&mut input, &mut target, &metadata).map_err(failure)?;
+                #[cfg(test)]
+                tests::copied(&output);
             }
             FileType::Symlink => {
                 let target = fd::readlinkat(source_fd, name, Vec::new()).map_err(fd_failure)?;
@@ -145,16 +147,16 @@ pub(in crate::fs) fn copy_dir(
     let mut changed = 0;
     let result = (|| {
         for (directory, mode) in &directory_modes {
-            InterruptHandle::check_active()?;
+            InterruptHandle::check_cleanup_active()?;
             fs::set_permissions(directory, fs::Permissions::from_mode(*mode)).map_err(failure)?;
             changed += 1;
         }
-        InterruptHandle::check_active()?;
+        InterruptHandle::check_cleanup_active()?;
         match rename::rename_noreplace(&staged, &destination) {
             Ok(()) => Ok(false),
             Err(error) if overwrite && error.kind() == io::ErrorKind::AlreadyExists => {
                 validate_replacement(source, &source_stat, &destination).map_err(failure)?;
-                InterruptHandle::check_active()?;
+                InterruptHandle::check_cleanup_active()?;
                 fd::renameat_with(CWD, &staged, CWD, &destination, fd::RenameFlags::EXCHANGE)
                     .map_err(fd_failure)?;
                 Ok(true)
@@ -266,4 +268,60 @@ fn overlapping_trees() -> io::Error {
 
 fn same_dir(left: &Stat, right: &Stat) -> bool {
     left.st_dev == right.st_dev && left.st_ino == right.st_ino
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use super::*;
+    use crate::Interrupted;
+
+    type Checkpoint = Box<dyn FnOnce(&Path)>;
+
+    thread_local! {
+        static COPIED: Cell<Option<Checkpoint>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed after a file reached the staged copy.
+    pub(super) fn copied(output: &Path) {
+        if let Some(run) = COPIED.take() {
+            run(output);
+        }
+    }
+
+    #[test]
+    fn an_interruption_while_copy_dir_stages_leaves_the_destination() -> mlua::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (source, destination) = (dir.path().join("source"), dir.path().join("destination"));
+        fs::create_dir(&source)?;
+        fs::write(source.join("one"), "x")?;
+        fs::write(source.join("two"), "x")?;
+        fs::create_dir(&destination)?;
+        fs::write(destination.join("old"), "kept")?;
+        let interrupt = InterruptHandle::default();
+        let staging = Rc::new(Cell::new(None::<PathBuf>));
+        COPIED.set(Some(Box::new({
+            let (interrupt, staging) = (interrupt.clone(), staging.clone());
+            move |output| {
+                assert!(output.exists());
+                staging.set(output.parent().map(Path::to_owned));
+                assert!(interrupt.request());
+            }
+        })));
+        let error = interrupt
+            .run(|| copy_dir(&source, &destination, true))
+            .unwrap_err();
+        assert!(error.downcast_ref::<Interrupted>().is_some(), "{error}");
+        let staging = staging.take().expect("a file was staged");
+        let name = staging.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".fino-copy-dir-"), "{name}");
+        assert!(!staging.exists());
+        let left: Vec<_> = fs::read_dir(&destination)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<_>>()?;
+        assert_eq!(left, ["old"]);
+        assert_eq!(fs::read_to_string(destination.join("old"))?, "kept");
+        Ok(())
+    }
 }

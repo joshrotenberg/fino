@@ -10,8 +10,10 @@ For clean-up of your own, put `pcall` around `task.scope` and write the clean-up
 
 - After an error or a cancelled scope, everything works.
 - After a deadline, everything works outside the `task.with_timeout` call. Inside it, many functions raise the deadline error again, including `fs.remove_file`, `process.run` and a wait in a new `task.scope`.
-- After Ctrl-C on Unix, `print`, `io.write` and `fs.write` still work. Many other functions raise `evaluation interrupted` each time, including `fs.remove_file`, `fs.rmdir`, `process.run` and a wait in a new `task.scope`. Use `fs.temp_dir` or `fs.temp_file` for files that must not stay behind.
+- After a Ctrl-C that the script caught, on Unix: `print`, `io.write` and the functions in `fs` work, so the script can remove its own files, and `task.with_timeout` runs, so it can bound that work. A loop that catches the error of every `fs` call therefore goes on. These raise `evaluation interrupted` each time: `process.run` and everything else that starts a program, every wait, that of a `watch.next` with nothing to return included, reading script input, `time.now` and `ctx.task.now`, functions that check for an interruption while they compute, such as `json` and `sqlite`, and, in a script that runs from source, `require` of a module that is not loaded yet.
 - After `SIGTERM` on Unix, nothing of the script runs any more, code after `pcall` included. Only what scopes own is released.
+
+The functions in `fs` follow one rule, also when they are called again. Each raises a Ctrl-C that the script has not seen yet, and the expired deadline of a `task.with_timeout` around it. Otherwise it works. `fs.read_bounded`, `fs.list`, `fs.glob` and `fs.copy_dir` also check while they work, and the others finish what they started.
 
 A script that is killed with `SIGKILL` does no clean-up. Its temporary files stay. On macOS and Linux its child processes are stopped.
 
@@ -84,6 +86,32 @@ print(fs.metadata(ctx, "job.lock"))
 
 ```text
 false	true
+nil
+```
+
+To bound the clean-up, put `task.with_timeout` around it. It also runs after a caught Ctrl-C:
+
+```luau
+--!strict
+-- fino: script
+local fs = require("@fino/fs")
+local host = require("@fino/host")
+local task = require("@fino/task")
+local ctx = host.arguments(...)
+
+fs.write(ctx, "job.lock", "")
+local ok, problem = pcall(function()
+    error("backup failed", 0)
+end)
+task.with_timeout(ctx, 2, function()
+    fs.remove_file(ctx, "job.lock")
+end)
+print(ok, problem)
+print(fs.metadata(ctx, "job.lock"))
+```
+
+```text
+false	backup failed
 nil
 ```
 

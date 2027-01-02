@@ -64,7 +64,7 @@ fn mkdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
         return Err(Error::runtime("fs.mkdir expects a non-empty path"));
     }
     let parents = boolean_option(options, "fs.mkdir", "parents")?;
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     let result = if parents {
         fs::create_dir_all(path.as_ref())
     } else {
@@ -83,7 +83,7 @@ fn rmdir(_: &Lua, (path, options): (Value, Value)) -> mlua::Result<()> {
             "fs.rmdir {path:?}: expected a named directory"
         )));
     }
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     let target = Path::new(trimmed);
     let failure = |error| path_error("fs.rmdir", &path, error);
     if !fs::symlink_metadata(target).map_err(failure)?.is_dir() {
@@ -106,7 +106,7 @@ fn remove_file(_: &Lua, path: Value) -> mlua::Result<()> {
             "fs.remove_file {path:?}: expected a named entry without trailing separators"
         )));
     }
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     fs::remove_file(path.as_ref()).map_err(|error| path_error("fs.remove_file", &path, error))
 }
 
@@ -114,7 +114,7 @@ fn copy_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
     let source = path_string(&source, "fs.copy_file")?;
     let destination = path_string(&destination, "fs.copy_file")?;
     let overwrite = boolean_option(options, "fs.copy_file", "overwrite")?;
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     write::copy_file(&source, &destination, overwrite).map_err(|error| {
         Error::runtime(format!(
             "fs.copy_file {source:?} to {destination:?}: {error}"
@@ -144,7 +144,7 @@ fn move_file(_: &Lua, (source, destination, options): (Value, Value, Value)) -> 
             )));
         }
     }
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     rename::move_file(&source, &destination, overwrite).map_err(|error| {
         Error::runtime(format!(
             "fs.move_file {source:?} to {destination:?}: {error}"
@@ -182,14 +182,14 @@ fn create_symlink(_: &Lua, (target, link, kind): (Value, Value, Value)) -> mlua:
             ));
         }
     };
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     symlink::create(Path::new(target.as_ref()), Path::new(link.as_ref()), kind)
         .map_err(|error| Error::runtime(format!("fs.symlink {link:?} to {target:?}: {error}")))
 }
 
 fn read_link(_: &Lua, value: Value) -> mlua::Result<String> {
     let path = link_name(&value, "fs.read_link")?;
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     let target =
         fs::read_link(path.as_ref()).map_err(|error| path_error("fs.read_link", &path, error))?;
     target
@@ -201,7 +201,7 @@ fn read_link(_: &Lua, value: Value) -> mlua::Result<String> {
 fn hard_link(_: &Lua, (source, link): (Value, Value)) -> mlua::Result<()> {
     let source = link_name(&source, "fs.hard_link")?;
     let link = link_name(&link, "fs.hard_link")?;
-    crate::InterruptHandle::check_active()?;
+    crate::InterruptHandle::check_cleanup_active()?;
     let (source_path, link_path) = (Path::new(source.as_ref()), Path::new(link.as_ref()));
     #[cfg(all(unix, not(any(target_os = "espidf", target_os = "redox"))))]
     let result = {
@@ -269,6 +269,7 @@ pub fn filesystem(
         "read",
         lua.create_function(move |lua, value: Value| {
             let path = path_string(&value, "fs.read")?;
+            crate::InterruptHandle::check_cleanup_active()?;
             let contents = read(&path).map_err(|error| path_error("fs.read", &path, error))?;
             lua.create_string(contents)
         })?,
@@ -292,6 +293,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
             let Value::String(contents) = contents else {
                 return Err(Error::runtime("fs.write expects a byte string"));
             };
+            crate::InterruptHandle::check_cleanup_active()?;
             write::replace(&path, &contents.as_bytes())
                 .map_err(|error| path_error("fs.write", &path, error))
         })?,
@@ -314,7 +316,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
                     ));
                 }
             };
-            crate::InterruptHandle::check_active()?;
+            crate::InterruptHandle::check_cleanup_active()?;
             write::create_new(&path, &contents.as_bytes(), mode)
                 .map_err(|error| path_error("fs.write_new", &path, error))
         })?,
@@ -332,6 +334,7 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         "metadata",
         lua.create_function(|lua, value: Value| {
             let path = path_string(&value, "fs.metadata")?;
+            crate::InterruptHandle::check_cleanup_active()?;
             metadata(lua, &path)
         })?,
     )?;
@@ -340,9 +343,10 @@ pub fn disk_filesystem(lua: &Lua) -> mlua::Result<Table> {
         lua.create_function(|lua, value: Value| {
             let path = path_string(&value, "fs.list")?;
             let failure = |error| path_error("fs.list", &path, error);
+            crate::InterruptHandle::check_cleanup_active()?;
             let mut found = Vec::new();
             for entry in fs::read_dir(path.as_ref()).map_err(failure)? {
-                crate::InterruptHandle::check_active()?;
+                crate::InterruptHandle::check_cleanup_active()?;
                 let entry = entry.map_err(failure)?;
                 let file_type = entry.file_type().map_err(failure)?;
                 let name = entry.file_name().into_string().map_err(|name| {

@@ -79,10 +79,10 @@ pub(super) fn matching_files(
     let mut pending = vec![(PathBuf::from(directory.as_ref()), initial)];
     let mut files = Vec::new();
     while let Some((path, positions)) = pending.pop() {
-        crate::InterruptHandle::check_active()?;
+        crate::InterruptHandle::check_cleanup_active()?;
         let failure = |error| path_error("fs.glob", &path.to_string_lossy(), error);
         for entry in fs::read_dir(&path).map_err(failure)? {
-            crate::InterruptHandle::check_active()?;
+            crate::InterruptHandle::check_cleanup_active()?;
             let entry = entry.map_err(failure)?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
