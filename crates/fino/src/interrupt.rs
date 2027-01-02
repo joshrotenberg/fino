@@ -136,7 +136,8 @@ impl InterruptHandle {
 
     /// Like [`Self::request`], for a host that is about to end. The VM raises
     /// the interruption again at every later safepoint of the operation, so a
-    /// script that catches it in a loop stops too.
+    /// script that catches it in a loop stops too. The shipped modules are
+    /// left to restore their own state.
     pub fn request_end(&self) -> bool {
         self.post(REQUESTED | PENDING | ENDING)
     }
@@ -155,9 +156,18 @@ impl InterruptHandle {
         // ordering, or each side can miss the other's write.
         let mut state = start;
         while state / GENERATION_STEP == start / GENERATION_STEP {
+            // The script has the interruption already, so ending adds no
+            // delivery of its own. That one would also be raised in a shipped
+            // module, which the ending passes over.
+            let received = state & (REQUESTED | PENDING) == REQUESTED;
+            let adds = if bits & ENDING != 0 && received {
+                bits & !PENDING
+            } else {
+                bits
+            };
             match self.0.active.compare_exchange_weak(
                 state,
-                state | bits,
+                state | adds,
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
@@ -398,6 +408,9 @@ impl InterruptHandle {
         // An ending host does the same with the interruption.
         if (self.is_exiting() || self.is_ending()) && !stdlib::is_running(lua) {
             if self.is_ending() {
+                // This is the delivery of a request not yet received. A second
+                // one would reach a shipped module that is releasing a scope.
+                self.take_pending(self.0.active.load(Ordering::SeqCst));
                 return Err(mlua::Error::external(Interrupted));
             }
             self.check_exit()?;
@@ -870,6 +883,75 @@ mod tests {
                 memory[index] = 1;
             }
         });
+    }
+
+    /// A function of a shipped module and one of a script. Both pass
+    /// safepoints, where an ending host raises.
+    fn shipped_and_own(lua: &mlua::Lua) -> mlua::Result<(mlua::Function, mlua::Function)> {
+        const SOURCE: &str = "return function() local i = 0 while i < 3 do i += 1 end end";
+        let environment = lua.create_table()?;
+        stdlib::mark_environment(lua, &environment)?;
+        let shipped = lua.load(SOURCE).set_environment(environment).eval()?;
+        Ok((shipped, lua.load(SOURCE).eval()?))
+    }
+
+    #[test]
+    fn ending_after_a_received_interruption_passes_over_shipped_modules() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        let (shipped, own) = shipped_and_own(&lua)?;
+        let ended = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.check().is_err());
+            assert!(handle.request_end());
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            shipped
+                .call::<()>(())
+                .expect("not raised in a shipped module");
+            assert!(own.call::<()>(()).is_err());
+            assert!(handle.check().is_err());
+            Ok(())
+        });
+        assert!(ended.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ending_raised_by_the_vm_is_not_delivered_again() -> mlua::Result<()> {
+        let lua = mlua::Lua::new();
+        let handle = InterruptHandle::default();
+        handle.install_vm_hook(&lua);
+        let (shipped, own) = shipped_and_own(&lua)?;
+        let ended = handle.run(|| {
+            assert!(handle.request_end());
+            assert!(own.call::<()>(()).is_err());
+            shipped
+                .call::<()>(())
+                .expect("not raised in a shipped module");
+            assert!(own.call::<()>(()).is_err());
+            Ok(())
+        });
+        assert!(ended.is_err());
+        Ok(())
+    }
+
+    #[cfg(all(unix, feature = "host"))]
+    #[test]
+    fn ending_after_a_received_interruption_wakes_a_sleeping_loop() {
+        use std::{io::Read, os::unix::net::UnixStream};
+
+        let handle = InterruptHandle::default();
+        let watched = UnixStream::from(handle.loop_wake().descriptor().unwrap());
+        let ended = handle.run(|| {
+            assert!(handle.request());
+            assert!(handle.check().is_err());
+            handle.loop_wake().drain();
+            assert!(handle.request_end());
+            assert_eq!((&watched).read(&mut [0]).unwrap(), 1);
+            Ok(())
+        });
+        assert!(ended.is_err());
     }
 
     #[test]

@@ -375,6 +375,8 @@ fn evaluate(
         }
         Err(error) => writeln!(io::stderr().lock(), "{error}")?,
     }
+    // A Ctrl-C belongs to its evaluation, not to a later failure.
+    super::clear_interrupted();
     Ok(true)
 }
 

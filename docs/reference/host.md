@@ -25,7 +25,7 @@ A script ends with one of these exit statuses:
 
 - 0 when it reaches its end or returns. A returned value does not change the status, and only a script with a `#!` line prints it.
 - 1 when it raises an error that nothing catches. The message and a stack trace go to standard error.
-- 130 when it is interrupted with Ctrl-C on Unix.
+- 130 after Ctrl-C on Unix, also when the script caught the interruption and then returned or raised an error.
 - 141, without a message, when it does not catch the error of a write to a standard output that nothing reads any more, as in `fino FILE | head`.
 - The status that it passes to `process.exit(ctx, status, message)`, which can also print a message without a stack trace. [`process`](process.md) describes it. There is no `os.exit`.
 

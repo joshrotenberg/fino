@@ -86,7 +86,7 @@ fn main() -> ExitCode {
 fn run_cli() -> ExitCode {
     match dispatch(env::args_os().skip(1).collect()) {
         Ok(status) => status,
-        Err(e) if cli_stdout::is_closed(&*e) && !terminated() => {
+        Err(e) if cli_stdout::is_closed(&*e) && !terminated() && !interrupted() => {
             ExitCode::from(cli_stdout::CLOSED_STATUS)
         }
         Err(e) => {
@@ -105,9 +105,10 @@ fn run_cli() -> ExitCode {
             }
             if terminated() {
                 ExitCode::from(143)
-            } else if error
-                .and_then(mlua::Error::downcast_ref::<Interrupted>)
-                .is_some()
+            } else if interrupted()
+                || error
+                    .and_then(mlua::Error::downcast_ref::<Interrupted>)
+                    .is_some()
             {
                 ExitCode::from(130)
             } else {
@@ -500,6 +501,47 @@ fn note_termination(elapsed: Duration) -> bool {
     }
 }
 
+/// A SIGINT this soon after the first one of an operation is the same request
+/// sent twice, as `timeout -s INT` and a wrapper that forwards signals do.
+#[cfg(unix)]
+const INTERRUPT_REPEAT_MS: u64 = 100;
+
+/// When Ctrl-C first arrived, in milliseconds after `cli_interrupt`, plus one.
+static INTERRUPTED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether Ctrl-C arrived, in the current evaluation at a prompt. The status
+/// is then 130, whatever error the script ended with.
+fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::Relaxed) != 0
+}
+
+/// Forget a Ctrl-C that a prompt has returned from.
+fn clear_interrupted() {
+    INTERRUPTED.store(0, Ordering::Relaxed);
+}
+
+/// The first Ctrl-C of an operation can be caught. A later one is final.
+/// Safe to call from a signal handler.
+#[cfg(unix)]
+fn note_interrupt(handle: &InterruptHandle, elapsed: Duration) {
+    let now = elapsed.as_millis() as u64 + 1;
+    let first = INTERRUPTED.load(Ordering::Relaxed);
+    if !handle.is_requested() {
+        // Recorded before the VM is woken, so a script that fails at once
+        // still ends with this status.
+        INTERRUPTED.store(now, Ordering::Relaxed);
+        if !handle.request() {
+            signal_hook::low_level::exit(130);
+        }
+    } else if first == 0 {
+        // Something else requested the interruption, so this one is later.
+        INTERRUPTED.store(now, Ordering::Relaxed);
+        handle.request_end();
+    } else if now.saturating_sub(first) >= INTERRUPT_REPEAT_MS {
+        handle.request_end();
+    }
+}
+
 /// Whether the parent process had this one ignore SIGTERM.
 #[cfg(unix)]
 fn ignores_sigterm() -> bool {
@@ -513,25 +555,25 @@ fn ignores_sigterm() -> bool {
 
 /// The one path for SIGINT and SIGTERM. Both interrupt the running operation,
 /// so its scopes release their resources and stop their children. With no
-/// operation there is nothing to release. A script cannot go on after SIGTERM,
-/// and a second one ends Fino even in a native call that does not return.
+/// operation there is nothing to release. A script can go on after one Ctrl-C,
+/// not after a later one or after SIGTERM. A second SIGTERM ends Fino even in
+/// a native call that does not return.
 fn cli_interrupt() -> Result<InterruptHandle, Box<dyn Error>> {
     let interrupt = InterruptHandle::default();
     #[cfg(unix)]
     {
         use signal_hook::{consts, low_level};
 
+        let started = Instant::now();
         let handle = interrupt.clone();
-        // SAFETY: the handler only touches lock-free atomics or exits the process.
+        // SAFETY: the handler only touches lock-free atomics, reads the
+        // monotonic clock or exits the process.
         unsafe {
             low_level::register(consts::SIGINT, move || {
-                if !handle.request() {
-                    low_level::exit(130);
-                }
+                note_interrupt(&handle, started.elapsed())
             })
         }?;
         let handle = interrupt.clone();
-        let started = Instant::now();
         if !ignores_sigterm() {
             // SAFETY: as above, and it reads the monotonic clock. The guard
             // stops the children if this exits.
