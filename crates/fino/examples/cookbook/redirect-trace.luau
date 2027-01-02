@@ -57,6 +57,7 @@ local done, problem = pcall(task.with_timeout, ctx, 30, function(): string
     return ""
 end)
 if not done then
+    if string.find(tostring(problem), "stdout: ", 1, true) then error(problem, 0) end -- a closed pipe
     local invalid = string.find(tostring(problem), "http: invalid:", 1, true)
-    process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
+    process.exit(ctx, if invalid and url == first then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
 end

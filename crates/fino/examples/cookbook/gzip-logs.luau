@@ -52,10 +52,13 @@ local function compress(scope: task.Scope, log: string): string
     return `{log}: {#text} -> {#packed} bytes`
 end
 
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 2, `cannot list {directory}`) end
+local there, info = pcall(fs.metadata, ctx, directory .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {directory}`) end
+local listed, files = pcall(fs.glob, ctx, directory, "*.log")
+if not listed then process.exit(ctx, 2, `{string.match(tostring(files), "[^\n]+")}`) end
 local count, failed = 0, 0
 task.scope(ctx, function(scope)
-    for _, log in fs.glob(ctx, directory, "*.log") do
+    for _, log in files do
         if string.sub(path.basename(ctx, log) or "", 1, 1) ~= "." then
             local ok, line = pcall(compress, scope, log)
             count, failed = count + 1, failed + if ok then 0 else 1

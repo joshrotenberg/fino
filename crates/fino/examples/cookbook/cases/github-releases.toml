@@ -65,3 +65,11 @@ name = "URL that is not one"
 args = ["--base-url", "notaurl", "a/b"]
 status = 2
 stderr = "GET notaurl/repos/a/b/releases/latest: @fino/http: invalid: invalid format\n"
+
+[[case]]
+name = "body that is not JSON"
+args = ["acme/tool", "--base-url", "{http}"]
+env = { GITHUB_TOKEN = "" }
+status = 2
+stderr = "GET {http}/repos/acme/tool/releases/latest: json.decode: EOF while parsing an object at line 1 column 1\n"
+http = [{ path = "/repos/acme/tool/releases/latest", body = "{" }]

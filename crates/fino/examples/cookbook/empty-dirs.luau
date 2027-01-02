@@ -34,7 +34,9 @@ end
 local empty: {string} = {}
 local function isEmpty(directory: string): boolean
     local result = true
-    for _, entry in fs.list(ctx, directory) do
+    local listed, entries = pcall(fs.list, ctx, directory)
+    if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+    for _, entry in entries do
         local child = path.join(ctx, directory, entry.name)
         local git = entry.kind == "directory" and isGit(child, 0)
         if git then
@@ -48,7 +50,6 @@ local function isEmpty(directory: string): boolean
     end
     return result
 end
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 isEmpty(root)
 
 for _, directory in empty do

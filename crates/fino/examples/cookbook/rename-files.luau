@@ -26,10 +26,11 @@ local args = cli.parse(ctx, argv, {
 })
 local write, directory, pattern, replacement = args.write, args.directory, args.pattern, args.replacement
 
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
 local taken: {[string]: boolean} = {}
 local files: {string} = {}
-for _, entry in fs.list(ctx, directory) do
+local listed, entries = pcall(fs.list, ctx, directory)
+if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+for _, entry in entries do
     taken[entry.name] = true
     if entry.kind == "file" then
         table.insert(files, entry.name)

@@ -2,7 +2,7 @@
 -- fino: script
 -- Download a file and keep it only when its SHA-256 matches.
 -- Follows up to 5 redirects, also to another host. Files can have up to 16 MiB.
--- Exits with 1 when the digest differs, and 2 for wrong usage or when the file cannot be downloaded.
+-- Exits with 1 when the digest differs, and 2 for wrong usage or when the file cannot be downloaded or written.
 -- Usage: fino download.luau URL FILE SHA256
 -- Replaces: `curl -fsSL -o FILE URL && echo "SHA256  FILE" | sha256sum -c` (shell)
 local fs = require("@fino/fs")
@@ -52,5 +52,5 @@ local actual = hash.sha256(contents)
 if actual ~= expected then
     process.exit(ctx, 1, `{file} was not written: expected SHA-256 {expected}, got {actual}`)
 end
-fs.write(ctx, file, contents)
+if not pcall(fs.write, ctx, file, contents) then process.exit(ctx, 2, `cannot write {file}`) end
 io.write_line(ctx, `{file}: {#contents} bytes, SHA-256 matches`)

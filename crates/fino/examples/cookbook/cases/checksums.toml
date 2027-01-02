@@ -136,3 +136,10 @@ args = ["--check", "."]
 setup = [["ln", "-s", ".", "SHA256SUMS"]]
 status = 2
 stderr = "cannot read .{sep}SHA256SUMS\n"
+
+[[case]]
+name = "file over 16 MiB"
+args = ["d"]
+files = { "d/big" = { repeat = "0123456789abcdef", times = 1048577 } }
+status = 2
+stderr = "d{sep}big cannot be read or is over 16 MiB\n"

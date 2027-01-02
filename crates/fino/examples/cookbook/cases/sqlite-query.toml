@@ -86,3 +86,11 @@ args = ["shop.db", "SELECT length(hex(randomblob(8))) AS n, random() AS r WHERE 
 files = { "items.csv" = "name\n1.10\n" }
 setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
 stdout_matches = 'n   r *\n--  -+\n16  -?\d+'
+
+[[case]]
+name = "query that fails only with a number"
+args = ["shop.db", "SELECT CASE typeof(?) WHEN 'text' THEN 1 ELSE json_extract('x', '$') END AS a", "1"]
+files = { "items.csv" = "name\ntea\n" }
+setup = [["{fino}", "{cookbook}/csv-to-sqlite.luau", "items.csv", "shop.db", "items"]]
+status = 1
+stderr = "malformed JSON\n"

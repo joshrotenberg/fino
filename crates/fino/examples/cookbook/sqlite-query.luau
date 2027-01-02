@@ -59,7 +59,11 @@ end
 local ran, output = pcall(run, table.move(argv, 3, #argv, 1, {}) :: {any})
 if not ran then process.exit(ctx, 1, `{string.match(tostring(output), "[^\n]+")}`) end
 -- SQLite sorts every number below every text, so `count(*) >= ?` is never true for a text.
-if numeric and run(values) ~= output then
-    process.exit(ctx, 1, "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT) in the query")
+if numeric then
+    local again, other = pcall(run, values)
+    if not again then process.exit(ctx, 1, `{string.match(tostring(other), "[^\n]+")}`) end
+    if other ~= output then
+        process.exit(ctx, 1, "the rows depend on the type of a VALUE: write CAST(? AS NUMERIC) or CAST(? AS TEXT) in the query")
+    end
 end
 io.write_line(ctx, output)

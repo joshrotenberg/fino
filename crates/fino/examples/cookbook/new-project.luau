@@ -27,7 +27,8 @@ local function fill(text: string): string
     return (string.gsub(text, "{{name}}", name))
 end
 
-if not pcall(fs.list, ctx, template) then process.exit(ctx, 1, `cannot list {template}`) end
+local there, info = pcall(fs.metadata, ctx, template .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {template}`) end
 -- Listed and checked before the first write, also because DESTINATION can be inside the template.
 local plan: {{entry: fs_walk.Entry, target: string, text: string?}} = {}
 local sources: {[string]: string} = {}

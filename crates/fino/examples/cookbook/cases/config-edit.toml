@@ -96,4 +96,4 @@ name = "syntax error"
 args = ["app.toml"]
 files = { "app.toml" = "build = \n" }
 status = 1
-stderr_contains = "app.toml: toml.decode: "
+stderr = "app.toml: toml.decode: line 1, column 9: string values must be quoted, expected literal string\n"

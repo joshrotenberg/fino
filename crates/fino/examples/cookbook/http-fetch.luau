@@ -25,7 +25,8 @@ if reply.status ~= 200 then
     process.exit(ctx, 1, string.format("GET %s returned %d", url, reply.status))
 end
 local parsed, decoded = pcall(json.decode, reply.body)
-if not parsed or type(decoded) ~= "table" then process.exit(ctx, 1, `GET {url}: the body is not a JSON object`) end
+if not parsed then process.exit(ctx, 1, `GET {url}: {string.match(tostring(decoded), "[^\n]+")}`) end
+if type(decoded) ~= "table" then process.exit(ctx, 1, `GET {url}: the body is not a JSON object`) end
 local document = decoded :: {[string]: unknown}
 local value = document[field]
 if value == nil then

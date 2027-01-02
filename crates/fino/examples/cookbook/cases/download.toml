@@ -84,3 +84,10 @@ name = "URL that is not one"
 args = ["notaurl", "f", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
 status = 2
 stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "destination in a directory that is not there"
+args = ["{http}/tool", "nowhere/tool", "7c9bbe5ec9b3fb774e8fa0f54247e93c34ddf8e5d16fe3073420de0ae81a262d"]
+status = 2
+stderr = "cannot write nowhere/tool\n"
+http = [{ path = "/tool", body = "tool" }]

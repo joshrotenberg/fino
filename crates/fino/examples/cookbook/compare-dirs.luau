@@ -35,7 +35,8 @@ local function same(kind: string, a: string, b: string): boolean
 end
 
 for _, root in {left, right} do
-    if not pcall(fs.list, ctx, root) then process.exit(ctx, 2, `cannot list {root}`) end
+    local there, info = pcall(fs.metadata, ctx, root .. "/.")
+    if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {root}`) end
 end
 local leftKinds, rightKinds = kindsBelow(left), kindsBelow(right)
 local differences: {[string]: string} = {}

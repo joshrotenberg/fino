@@ -72,3 +72,17 @@ name = "URL that is not one"
 args = ["notaurl"]
 status = 2
 stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "Link that is not an HTTP URL"
+args = ["{http}/items"]
+status = 1
+stderr = "GET ftp://host/next: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+http = [{ path = "/items", headers = { link = '<ftp://host/next>; rel="next"' }, body = "[]" }]
+
+[[case]]
+name = "page that is not JSON"
+args = ["{http}/items"]
+status = 1
+stderr = "{http}/items: json.decode: EOF while parsing an object at line 1 column 1\n"
+http = [{ path = "/items", body = "{" }]

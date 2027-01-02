@@ -19,12 +19,15 @@ for index = 2, #argv do
     table.insert(words, '"' .. string.gsub(argv[index], '"', '""') .. '"')
 end
 
-if not pcall(fs.list, ctx, argv[1]) then process.exit(ctx, 2, `cannot list {argv[1]}`) end
+local there, info = pcall(fs.metadata, ctx, argv[1] .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {argv[1]}`) end
+local listed, files = pcall(fs.glob, ctx, argv[1], "**/*.md")
+if not listed then process.exit(ctx, 2, `{string.match(tostring(files), "[^\n]+")}`) end
 
 local found = sqlite.with_open(ctx, ":memory:", function(db)
     -- The porter tokenizer reduces English words to their stem.
     db:execute("CREATE VIRTUAL TABLE pages USING fts5(file UNINDEXED, body, tokenize = 'porter unicode61')")
-    for _, file in fs.glob(ctx, argv[1], "**/*.md") do
+    for _, file in files do
         local body = fs.read(ctx, file)
         if utf8.len(body) == nil then
             io.write_error_line(ctx, `{file}: skipped, because it is not UTF-8`)

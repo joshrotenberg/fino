@@ -24,6 +24,9 @@ local header = table.remove(rows, 1) or process.exit(ctx, 1, "the file has no he
 local groupIndex = table.find(header, groupColumn) or process.exit(ctx, 1, "no column named " .. groupColumn)
 local sumIndex = table.find(header, sumColumn) or process.exit(ctx, 1, "no column named " .. sumColumn)
 
+for number, row in rows do
+    if row[groupIndex] == nil then process.exit(ctx, 1, `{file}: row {number + 1} has no {groupColumn}`) end
+end
 local groups = array.group_by(function(row: {string})
     return row[groupIndex]
 end, rows)

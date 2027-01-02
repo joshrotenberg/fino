@@ -66,3 +66,11 @@ name = "URL that is not one"
 args = ["notaurl"]
 status = 2
 stderr = "GET notaurl: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+
+[[case]]
+name = "location that is not an HTTP URL"
+args = ["{http}/old"]
+status = 1
+stdout = "302 {http}/old\n"
+stderr = "GET ftp://host/new: @fino/http: invalid: expected an absolute HTTP or HTTPS URL without credentials or a fragment\n"
+http = [{ path = "/old", status = 302, headers = { location = "ftp://host/new" } }]

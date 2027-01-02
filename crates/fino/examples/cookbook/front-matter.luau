@@ -17,8 +17,11 @@ local directory = argv[1]
 type Post = {date: string, path: string, title: string}
 
 local posts: {Post} = {}
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
-for _, path in fs.glob(ctx, directory, "**/*.md") do
+local there, info = pcall(fs.metadata, ctx, directory .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {directory}`) end
+local listed, files = pcall(fs.glob, ctx, directory, "**/*.md")
+if not listed then process.exit(ctx, 1, `{string.match(tostring(files), "[^\n]+")}`) end
+for _, path in files do
     local lines = fs.read_lines(ctx, path)
     local last = 2
     while lines[last] ~= nil and not string.match(lines[last], "^%-%-%-%s*$") do

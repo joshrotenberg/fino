@@ -28,9 +28,11 @@ end
 
 local ignored = {[".git"] = true, [".gitignore"] = true, [".gitmodules"] = true, [".DS_Store"] = true}
 local kept = 0
-if not pcall(fs.list, ctx, dotfiles) then process.exit(ctx, 2, `cannot list {dotfiles}`) end
-if not pcall(fs.list, ctx, home) then process.exit(ctx, 2, `cannot list {home}`) end
-for _, entry in fs.list(ctx, dotfiles) do
+local there, info = pcall(fs.metadata, ctx, home .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {home}`) end
+local listed, entries = pcall(fs.list, ctx, dotfiles)
+if not listed then process.exit(ctx, 2, `cannot list {dotfiles}`) end
+for _, entry in entries do
     if string.sub(entry.name, 1, 1) == "." and not ignored[entry.name] then
         local target = path.normalize(ctx, path.join(ctx, dotfiles, entry.name))
         local link = path.join(ctx, home, entry.name)

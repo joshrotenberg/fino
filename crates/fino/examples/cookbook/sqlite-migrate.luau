@@ -16,8 +16,9 @@ local usage = "usage: sqlite-migrate.luau DATABASE DIRECTORY"
 if #argv < 2 then process.exit(ctx, 2, usage) end
 local database, directory = argv[1], argv[2]
 local versions: {number}, names: {[number]: string} = {}, {}
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
-for _, entry in fs.list(ctx, directory) do
+local listed, entries = pcall(fs.list, ctx, directory)
+if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+for _, entry in entries do
     if string.find(entry.name, "%.sql$") then
         local version = tonumber(string.match(entry.name, "^%d+")) or process.exit(ctx, 1, `{entry.name} does not start with a number`)
         if names[version] ~= nil then
@@ -67,4 +68,7 @@ local migrated, problem = pcall(function(): string
     end)
     return ""
 end)
-if not migrated then process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`) end
+if not migrated then
+    if string.find(tostring(problem), "stdout: ", 1, true) then error(problem, 0) end -- a closed pipe
+    process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`)
+end

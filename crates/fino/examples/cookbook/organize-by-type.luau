@@ -31,10 +31,11 @@ if isGit(directory, 40) then
     process.exit(ctx, 2, `{directory} belongs to Git`)
 end
 
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 1, `cannot list {directory}`) end
 -- Check the whole plan before the first move, so a clash leaves every file in place.
 local plan: {{name: string, folder: string}} = {}
-for _, entry in fs.list(ctx, directory) do
+local listed, entries = pcall(fs.list, ctx, directory)
+if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+for _, entry in entries do
     local extension = string.match(entry.name, "^[^.].*%.([%w_+-]+)$")
     if entry.kind == "file" and extension ~= nil then
         local folder = string.lower(extension)

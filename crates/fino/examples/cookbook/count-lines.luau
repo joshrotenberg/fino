@@ -49,7 +49,8 @@ local function countDirectory(directory: string)
     end
 end
 local root = argv[1] or "."
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 countDirectory(root)
 
 local rows: {Count} = {}

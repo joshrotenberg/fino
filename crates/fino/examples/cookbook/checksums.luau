@@ -2,8 +2,8 @@
 -- fino: script
 -- Write a SHA256SUMS file for a directory, or verify the files against it.
 -- Files can have up to 16 MiB. Symlinks are not listed.
--- Exits with 1 when a file does not match, and 2 for wrong usage a DIRECTORY that cannot be listed or a list that
--- cannot be read, is empty or is damaged.
+-- Exits with 1 when a file does not match, and 2 for wrong usage, a DIRECTORY that cannot be listed, a file
+-- in it that cannot be read or a list that cannot be read, is empty or is damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
 local cli = require("@fino/cli")
@@ -30,7 +30,8 @@ local function digest(file: string): string
     return hash.sha256(fs.read_bounded(ctx, file, LIMIT))
 end
 
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 2, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {root}`) end
 if not check then
     local lines: {string} = {}
     for entry in fs.walk(ctx, root) do
@@ -38,7 +39,9 @@ if not check then
             -- The last character of the root is the separator, which is a backslash only on Windows.
             local name = string.gsub(string.sub(entry.path, #root + 1), string.sub(root, -1), "/")
             assert(string.find(name, "\n") == nil, `the list cannot hold a name with a line break: {name}`)
-            table.insert(lines, `{digest(entry.path)}  {name}\n`)
+            local readable, sum = pcall(digest, entry.path)
+            if not readable then process.exit(ctx, 2, `{entry.path} cannot be read or is over 16 MiB`) end
+            table.insert(lines, `{sum}  {name}\n`)
         end
     end
     fs.write(ctx, list, table.concat(lines))

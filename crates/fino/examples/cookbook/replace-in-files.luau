@@ -35,7 +35,8 @@ local function isGit(place: string, levels: number): boolean
         or levels > 0 and isGit(path.join(ctx, place, ".."), levels - 1)
 end
 
-if not pcall(fs.list, ctx, directory) then process.exit(ctx, 2, `cannot list {directory}`) end
+local there, info = pcall(fs.metadata, ctx, directory .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {directory}`) end
 local matched, files = pcall(fs.glob, ctx, directory, glob)
 if not matched then process.exit(ctx, 2, `{string.match(tostring(files), "[^\n]+")}`) end
 local plan: {{file: string, text: string, count: number}} = {}
@@ -64,9 +65,9 @@ elseif git > 0 then
     io.write_error_line(ctx, `skipped {git} files that belong to Git`)
 end
 for index, step in plan do
-    local ok, problem = pcall(function() if write then fs.write(ctx, step.file, step.text) end end)
+    local ok = pcall(function() if write then fs.write(ctx, step.file, step.text) end end)
     if not ok then
-        process.exit(ctx, 2, `{string.match(tostring(problem), "[^\n]+")}\nonly the {index - 1} files above were changed`)
+        process.exit(ctx, 2, `cannot write {step.file}; only the {index - 1} files above were changed`)
     end
     io.write_line(ctx, `{step.file}: {step.count}`)
 end

@@ -54,3 +54,10 @@ name = "file that is not there"
 args = ["gone.csv", "a", "b"]
 status = 1
 stderr = "cannot read gone.csv\n"
+
+[[case]]
+name = "row without the grouping column"
+args = ["t.csv", "team", "hours"]
+files = { "t.csv" = "hours,team\n1,a\n2\n" }
+status = 1
+stderr = "t.csv: row 3 has no team\n"

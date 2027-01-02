@@ -90,3 +90,12 @@ name = "directory that is not there"
 args = ["nowhere", ".", "2"]
 status = 1
 stderr = "cannot list nowhere\n"
+
+[[case]]
+name = "source that is a link to a directory"
+platforms = ["linux", "macos"]
+args = ["link", "out", "3", "2026-01-31"]
+files = { "real/a.txt" = "a", "out/" = "" }
+setup = [["ln", "-s", "real", "link"]]
+status = 1
+stderr = "fs.copy_dir \"link\" to \"out/link-2026-01-31\": expected a directory at the source\n"

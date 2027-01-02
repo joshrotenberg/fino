@@ -12,7 +12,8 @@ local ctx, argv = host.arguments(...)
 
 local root = argv[1] or "."
 local totals: {[string]: {files: number, bytes: number}} = {}
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 for entry in fs.walk(ctx, root) do
     if entry.kind == "file" then
         -- Extensions keep their dot, so no real one can equal the "(none)" label.

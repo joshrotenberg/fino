@@ -17,7 +17,8 @@ type File = {path: string, size: number}
 
 local files: {File} = {}
 local root = argv[1] or "."
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 for entry in fs.walk(ctx, root) do
     local metadata = if entry.kind == "file" then fs.metadata(ctx, entry.path) else nil
     if metadata ~= nil then

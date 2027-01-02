@@ -44,7 +44,8 @@ local mixed = (path.join(ctx, "x", source) == source) ~= (path.join(ctx, "x", de
 if mixed or string.sub(a, 1, #b) == b or string.sub(b, 1, #a) == a or isGit(source, 0) or isGit(destination, 40) then
     process.exit(ctx, 2, `{destination} overlaps with {source}, only one is a full path, or one belongs to Git`)
 end
-if not pcall(fs.list, ctx, source) then process.exit(ctx, 2, `cannot list {source}`) end
+local there, info = pcall(fs.metadata, ctx, source .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {source}`) end
 -- The whole tree is read and checked before the first copy.
 local plan: {{from: string, to: string, line: string}} = {}
 local readOnly = table.clone(plan)

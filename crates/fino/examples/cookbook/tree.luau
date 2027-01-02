@@ -23,7 +23,8 @@ if argv[2] ~= nil then
 end
 
 local directories, files = 0, 0
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 io.write_line(ctx, root)
 for entry in fs.walk(ctx, root, depth) do
     local label = entry.name

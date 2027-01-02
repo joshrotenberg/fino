@@ -38,6 +38,7 @@ local function subject_of(file: string): string?
     return nil
 end
 
+git_paths("rev-parse", "--git-dir") -- Outside a repository, `git diff` complains about its options.
 local changed = git_paths("diff", "--name-only", "--relative", "--merge-base", "-z", argv[1] or "main", "--")
 local wanted: {[string]: boolean} = {}
 for _, file in changed do

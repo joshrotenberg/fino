@@ -43,11 +43,13 @@ if not isDate(date) then
     process.exit(ctx, 2, `DATE must be a day such as 2026-01-31, not "{date}"`)
 end
 local name = path.basename(ctx, source) or process.exit(ctx, 2, `"{args.source}" has no name to use for the backup`)
-if not pcall(fs.list, ctx, source) then process.exit(ctx, 1, `cannot list {source}`) end
-if not pcall(fs.list, ctx, backups) then process.exit(ctx, 1, `cannot list {backups}`) end
+local there, info = pcall(fs.metadata, ctx, source .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {source}`) end
 -- Only names this script writes count as backups. The dates sort as text.
 local found: {string} = {}
-for _, entry in fs.list(ctx, backups) do
+local listed, entries = pcall(fs.list, ctx, backups)
+if not listed then process.exit(ctx, 1, `cannot list {backups}`) end
+for _, entry in entries do
     local rest = string.sub(entry.name, #name + 2)
     if entry.name == `{name}-{rest}` and entry.kind == "directory" and isDate(rest) then
         if rest > date then
@@ -59,7 +61,8 @@ end
 
 local target = path.join(ctx, backups, `{name}-{date}`)
 if fs.metadata(ctx, target) ~= nil then process.exit(ctx, 1, `{target} exists already`) end
-fs.copy_dir(ctx, source, target)
+local copied, problem = pcall(function() fs.copy_dir(ctx, source, target) end)
+if not copied then process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`) end
 io.write_line(ctx, `copied {source} to {target}`)
 -- The new backup is one of those to keep, and it is not in `found`.
 for index = 1, #found + 1 - keep do

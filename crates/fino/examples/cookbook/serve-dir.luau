@@ -56,7 +56,8 @@ local function answer(exchange: http.Exchange)
     writer.write(body)
     writer.close()
 end
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
+local there, info = pcall(fs.metadata, ctx, root .. "/.")
+if not there or info == nil or info.kind == "file" then process.exit(ctx, 1, `cannot list {root}`) end
 task.scope(ctx, function(scope)
     local server = http.listen(ctx, scope, port)
     io.write_line(ctx, `serving {root} at {server.url}/`)

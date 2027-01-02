@@ -30,7 +30,9 @@ end
 local names = {target = true, node_modules = true, dist = true}
 local found: {string} = if isGit(root, 40) then process.exit(ctx, 2, `{root} belongs to Git`) else {}
 local function find(directory: string)
-    for _, entry in fs.list(ctx, directory) do
+    local listed, entries = pcall(fs.list, ctx, directory)
+    if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+    for _, entry in entries do
         local child = path.join(ctx, directory, entry.name)
         if entry.kind == "directory" and isGit(child, 0) then
             io.write_error_line(ctx, `skipped {child}: it belongs to Git`)
@@ -41,7 +43,6 @@ local function find(directory: string)
         end
     end
 end
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 find(root)
 -- Look through every directory before the first one is deleted.
 local plan: {string} = {}

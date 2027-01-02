@@ -48,7 +48,8 @@ local done, problem = pcall(task.with_timeout, ctx, 300, function(): string
         }})
         if reply.status ~= 200 then process.exit(ctx, 1, `GET {url} returned {reply.status}`) end
         local parsed, page = pcall(json.decode, reply.body)
-        if not parsed or not json.is_array(page) then process.exit(ctx, 1, `{url} is not a JSON array`) end
+        if not parsed then process.exit(ctx, 1, `{url}: {string.match(tostring(page), "[^\n]+")}`) end
+        if not json.is_array(page) then process.exit(ctx, 1, `{url} is not a JSON array`) end
         for _, item in page :: {unknown} do
             table.insert(items, item)
         end
@@ -58,6 +59,6 @@ local done, problem = pcall(task.with_timeout, ctx, 300, function(): string
 end)
 if not done then
     local invalid = string.find(tostring(problem), "http: invalid:", 1, true)
-    process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
+    process.exit(ctx, if invalid and url == first then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
 end
 io.write_line(ctx, json.encode(items))

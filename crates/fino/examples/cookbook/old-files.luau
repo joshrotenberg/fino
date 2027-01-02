@@ -37,7 +37,9 @@ type File = {modified: number, line: string, path: string}
 local limit = os.time() - days * 86400
 local old: {File} = if isGit(root, 40) then process.exit(ctx, 2, `{root} belongs to Git`) else {}
 local function find(directory: string)
-    for _, entry in fs.list(ctx, directory) do
+    local listed, entries = pcall(fs.list, ctx, directory)
+    if not listed then process.exit(ctx, 1, `cannot list {directory}`) end
+    for _, entry in entries do
         local child = path.join(ctx, directory, entry.name)
         local modified = (fs.metadata(ctx, child) or {modified = nil}).modified
         if entry.kind == "directory" and isGit(child, 0) then
@@ -52,7 +54,6 @@ local function find(directory: string)
         end
     end
 end
-if not pcall(fs.list, ctx, root) then process.exit(ctx, 1, `cannot list {root}`) end
 find(root)
 table.sort(old, function(a: File, b: File): boolean
     return if a.modified ~= b.modified then a.modified < b.modified else a.path < b.path

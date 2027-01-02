@@ -4,8 +4,8 @@
 -- Values can stand in single or double quotes, on one line. $NAME and \n in a value are kept as they are.
 -- Add --stdin to pass standard input on. It is read to its end first and can have up to 16 MiB. Without it,
 -- input has to be empty: Fino cannot tell a terminal from a pipe, so on a terminal add `< /dev/null`.
--- Exits with the status of COMMAND, and 2 for wrong usage, a mistake in ENV_FILE or a COMMAND that
--- cannot be run.
+-- Exits with the status of COMMAND, and 2 for wrong usage, a mistake in ENV_FILE, input that cannot be
+-- read or a COMMAND that cannot be run.
 -- Usage: fino load-env.luau [--stdin] ENV_FILE COMMAND [ARG ...]
 -- Replaces: `set -a; . ./.env; set +a; npm start` (shell)
 local fs = require("@fino/fs")
@@ -47,7 +47,9 @@ end
 
 local input = ""
 if pass then
-    input = io.read_all(ctx)
+    local got, all = pcall(function() return io.read_all(ctx) end)
+    if not got then process.exit(ctx, 2, "cannot read stdin, which can hold 16 MiB at most") end
+    input = all
 else
     -- A program cannot share the script's input. Input that is still open can bring data later, so refuse it too.
     local ended, first = pcall(task.with_timeout, ctx, 0.2, function() return io.read(ctx, 1) end)

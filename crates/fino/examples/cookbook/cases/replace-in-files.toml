@@ -88,7 +88,7 @@ name = "write that fails"
 platforms = ["linux"]
 args = ["--write", "/proc/self", "comm", "fino", "x"]
 status = 2
-stderr_contains = "only the 0 files above were changed"
+stderr = "cannot write /proc/self/comm; only the 0 files above were changed\n"
 
 [[case]]
 name = "usage"
