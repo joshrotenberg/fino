@@ -272,6 +272,11 @@ impl EventLoop {
 
     /// Deliver pending work, waiting up to `timeout` for some to arrive.
     /// `pending` reports wake-ups that already reached the caller's queue.
+    ///
+    /// It can return before `timeout` has passed with nothing to deliver: the
+    /// fraction above whole milliseconds is not waited for, and the system's
+    /// timer can end a wait early. A caller with a deadline checks it and waits
+    /// again, as `wait` in `task_clock.rs` does.
     pub(crate) fn turn(&self, timeout: Duration, pending: impl Fn() -> bool) {
         // A handler never re-enters the loop. Skip the turn if a host does.
         let Ok(mut events) = self.events.try_borrow_mut() else {
@@ -683,23 +688,40 @@ mod tests {
     #[test]
     fn a_short_timeout_returns_close_to_its_deadline() -> io::Result<()> {
         let event_loop = EventLoop::current()?;
+        let timeout = Duration::from_micros(2500);
         // Take the best of a few attempts so a loaded machine cannot fail it.
-        let best = (0..20)
+        // A turn can return early, so wait again until the time has passed, as
+        // `wait` in `task_clock.rs` does.
+        let (best, turns) = (0..20)
             .map(|_| {
                 let started = Instant::now();
-                event_loop.turn(Duration::from_micros(2500), || false);
-                event_loop.turn(
-                    Duration::from_micros(2500).saturating_sub(started.elapsed()),
-                    || false,
-                );
-                started.elapsed()
+                let mut turns = 0_u32;
+                while started.elapsed() < timeout {
+                    event_loop.turn(timeout.saturating_sub(started.elapsed()), || false);
+                    turns += 1;
+                }
+                (started.elapsed(), turns)
             })
             .min()
             .unwrap();
-        // Never early. How late depends on the system's timer granularity
-        // and load, so the upper bound only rules out a lost wake-up.
-        assert!(best >= Duration::from_micros(2500), "{best:?}");
+        // How late depends on the system's timer granularity and load, so the
+        // bound only rules out a lost wake-up. Many turns mean a loop that
+        // spins instead of sleeping.
         assert!(best < Duration::from_millis(100), "{best:?}");
+        assert!(turns <= 4, "{turns} turns in {best:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_timeout_under_a_millisecond_is_never_early() -> io::Result<()> {
+        let event_loop = EventLoop::current()?;
+        let timeout = Duration::from_micros(500);
+        for _ in 0..20 {
+            let started = Instant::now();
+            event_loop.turn(timeout, || false);
+            let elapsed = started.elapsed();
+            assert!(elapsed >= timeout, "{elapsed:?}");
+        }
         Ok(())
     }
 }
