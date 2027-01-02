@@ -2,7 +2,7 @@
 //! The scripts of `examples/rex-duo` against a stand-in for the `rex` command.
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -13,7 +13,23 @@ fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/rex-duo")
 }
 
-/// A directory with the stand-in on its path, and the programs that run in it.
+/// The tools that the stand-in and the test programs call.
+const TOOLS: [&str; 7] = ["cat", "mv", "rm", "sleep", "tail", "touch", "wc"];
+
+/// A tool of the system, never one of the caller's `PATH`.
+fn system(tool: &str) -> PathBuf {
+    ["/usr/bin", "/bin"]
+        .iter()
+        .map(|folder| Path::new(folder).join(tool))
+        .find(|path| {
+            fs::metadata(path)
+                .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| panic!("{tool} is not in /usr/bin or /bin"))
+}
+
+/// A directory with the stand-in and the programs that run in it. Its `bin` is
+/// their whole path, so no `rex`, `claude` or `codex` of the machine is on it.
 struct Desk {
     dir: TempDir,
     delay: &'static str,
@@ -27,7 +43,14 @@ impl Desk {
         }
         fs::copy(example().join("stand-in/rex"), dir.path().join("bin/rex")).unwrap();
         fs::copy(example().join("rex.luau"), dir.path().join("work/rex.luau")).unwrap();
+        for tool in TOOLS {
+            symlink(system(tool), dir.path().join("bin").join(tool)).unwrap();
+        }
         Self { dir, delay }
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.dir.path().join("bin")
     }
 
     /// Run `body` before the stand-in at each call.
@@ -44,12 +67,10 @@ impl Desk {
     }
 
     fn fino(&self, args: &[&str]) -> Output {
-        let bin = self.dir.path().join("bin");
-        let path = format!("{}:{}", bin.display(), env::var("PATH").unwrap());
         Command::new(env!("CARGO_BIN_EXE_fino"))
             .args(args)
             .current_dir(self.dir.path().join("work"))
-            .env("PATH", path)
+            .env("PATH", self.bin())
             .env("REX_STAND_IN", self.dir.path().join("state"))
             .env("REX_STAND_IN_DELAY", self.delay)
             .output()
@@ -95,10 +116,11 @@ end)
 
     /// Whether a process still follows this stand-in's events.
     fn listens(&self) -> bool {
-        let output = Command::new("ps")
+        let output = Command::new(system("ps"))
             .args(["-A", "-o", "args="])
             .output()
             .unwrap();
+        assert!(output.status.success(), "{output:?}");
         let events = self.dir.path().join("state/events");
         String::from_utf8_lossy(&output.stdout).contains(events.to_str().unwrap())
     }
@@ -106,10 +128,12 @@ end)
 
 #[test]
 fn the_scripts_pass_the_checker() {
+    let desk = Desk::new("0");
     for file in ["rex.luau", "duo.luau"] {
         let output = Command::new(env!("CARGO_BIN_EXE_fino"))
             .args(["check", file])
             .current_dir(example())
+            .env("PATH", desk.bin())
             .output()
             .unwrap();
         assert!(output.status.success(), "{file}: {output:?}");
@@ -141,7 +165,10 @@ exit 4"#,
     let (script, work) = (script.to_str().unwrap(), work.to_str().unwrap());
     let output = desk.fino(&[script, work, "the last commit", "60"]);
     let sleeper = fs::read_to_string(desk.dir.path().join("state/sleeper")).unwrap();
-    Command::new("kill").arg(sleeper.trim()).status().unwrap();
+    Command::new(system("kill"))
+        .arg(sleeper.trim())
+        .status()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     // A look can overtake the events on a slow machine. The script then sees
