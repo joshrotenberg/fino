@@ -5,7 +5,7 @@
 -- without --write. The directories must not overlap. To make sure of that, a path that starts with
 -- `..` or goes through a link is refused, and so is one full path with one relative path.
 -- A run that is killed can leave a `.fino-copy-*` file in DESTINATION: delete it by hand.
--- Exits with 1 when a read-only file was not copied, and 2 for wrong usage or when nothing can be copied.
+-- Exits with 1 when a read-only file was not copied, and 2 for wrong usage, such as a SOURCE that is missing or is a file, or paths that are refused.
 -- Usage: fino sync-dir.luau [--write] SOURCE DESTINATION
 -- Replaces: `rsync -rcni --exclude=.git SOURCE/ DESTINATION/`, then again without `-n` (shell)
 local cli = require("@fino/cli")

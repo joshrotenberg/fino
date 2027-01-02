@@ -2,8 +2,8 @@
 -- fino: script
 -- Write a SHA256SUMS file for a directory, or verify the files against it.
 -- Files can have up to 16 MiB. Symlinks are not listed.
--- Exits with 1 when a file does not match, and 2 for wrong usage, a DIRECTORY that cannot be listed, a file
--- in it that cannot be read or a list that cannot be read, is empty or is damaged.
+-- Exits with 1 when a file does not match, and 2 for wrong usage, a DIRECTORY that
+-- is missing or is a file, a file in it that cannot be read or a list that cannot be read, is empty or is damaged.
 -- Usage: fino checksums.luau [--check] DIRECTORY
 -- Replaces: `sha256sum * > SHA256SUMS` and `sha256sum -c SHA256SUMS` (shell)
 local cli = require("@fino/cli")

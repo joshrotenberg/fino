@@ -18,11 +18,15 @@ local left, right = argv[1], argv[2]
 local function kindsBelow(root: string): {[string]: string}
     local skip = #path.join(ctx, root, "")
     local kinds: {[string]: string} = {}
-    for entry in fs.walk(ctx, root) do
-        if entry.kind ~= "directory" then
-            kinds[string.sub(entry.path, skip + 1)] = entry.kind
+    -- A traceback would end with 1, which here means that there are differences.
+    local listed = pcall(function()
+        for entry in fs.walk(ctx, root) do
+            if entry.kind ~= "directory" then
+                kinds[string.sub(entry.path, skip + 1)] = entry.kind
+            end
         end
-    end
+    end)
+    if not listed then process.exit(ctx, 2, `cannot list {root}`) end
     return kinds
 end
 
@@ -34,10 +38,6 @@ local function same(kind: string, a: string, b: string): boolean
     return kind ~= "file" or fs.read(ctx, a) == fs.read(ctx, b)
 end
 
-for _, root in {left, right} do
-    local there, info = pcall(fs.metadata, ctx, root .. "/.")
-    if not there or info == nil or info.kind == "file" then process.exit(ctx, 2, `cannot list {root}`) end
-end
 local leftKinds, rightKinds = kindsBelow(left), kindsBelow(right)
 local differences: {[string]: string} = {}
 for file, kind in leftKinds do

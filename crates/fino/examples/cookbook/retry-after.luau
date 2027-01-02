@@ -57,7 +57,7 @@ for attempt = 1, attempts do
         return ""
     end)
     if not answered then
-        if string.find(tostring(problem), "stdout: ", 1, true) then error(problem, 0) end -- a closed pipe
+        if string.find(tostring(problem), "^stdout: ") then error(problem, 0) end -- a closed pipe
         local invalid = string.find(tostring(problem), "http: invalid:", 1, true)
         process.exit(ctx, if invalid then 2 else 1, `GET {url}: {string.match(tostring(problem), "[^\n]+")}`)
     end

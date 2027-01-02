@@ -117,3 +117,11 @@ name = "directory that is not there"
 args = ["app.db", "nowhere"]
 status = 1
 stderr = "cannot list nowhere\n"
+
+[[case]]
+name = "error that holds the words of a closed pipe"
+args = ["app.db", "m"]
+files = { "m/1-a.sql" = 'INSERT INTO "stdout: missing" VALUES (1);' }
+status = 1
+stderr = "1-a.sql, statement at line 1: no such table: stdout: missing\n"
+changed = ["app.db"]

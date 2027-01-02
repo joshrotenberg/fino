@@ -69,6 +69,6 @@ local migrated, problem = pcall(function(): string
     return ""
 end)
 if not migrated then
-    if string.find(tostring(problem), "stdout: ", 1, true) then error(problem, 0) end -- a closed pipe
+    if string.find(tostring(problem), "^stdout: ") then error(problem, 0) end -- a closed pipe
     process.exit(ctx, 1, `{string.match(tostring(problem), "[^\n]+")}`)
 end

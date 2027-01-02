@@ -2,7 +2,7 @@
 -- fino: script
 -- Serve a directory over HTTP on this machine, with an index of its files.
 -- Symbolic links inside the directory are listed but answer 404, so no request leads outside it.
--- Exits with 1 when DIRECTORY cannot be listed, and 2 for wrong usage.
+-- Exits with 1 when DIRECTORY is missing or is a file, and 2 for wrong usage.
 -- Usage: fino serve-dir.luau [DIRECTORY] [PORT]
 -- Replaces: `python3 -m http.server --bind 127.0.0.1 8000` (Python)
 local fs = require("@fino/fs")
