@@ -37,7 +37,7 @@ fn cli_uses_the_supplied_ca_and_validates_the_server_name() -> io::Result<()> {
         let result = server.join();
         assert_eq!(output.status.success(), trusted, "{output:?}");
         if trusted {
-            assert_eq!(output.stdout, b"TLS\0\xff\n");
+            assert_eq!(lf(&output.stdout), b"TLS\0\xff\n");
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let reason = if custom {
