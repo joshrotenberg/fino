@@ -1241,20 +1241,25 @@ fn an_immediate_transaction_waits_for_a_held_lock_where_a_deferred_read_then_wri
         let waited = started.elapsed();
         let (releasing, done) = released.join().unwrap();
         let after_start = |at: Instant| at.duration_since(started);
-        println!(
-            "{journal}: release began {:?}, release finished {:?}, transaction began {:?}, \
-             call returned {waited:?}",
-            after_start(releasing),
-            after_start(done),
-            after_start(*began.get().expect("the transaction did not begin")),
+        let releasing = after_start(releasing);
+        let done = after_start(done);
+        let began = after_start(*began.get().expect("the transaction did not begin"));
+        let times = format!(
+            "{journal}: release began {releasing:?}, release finished {done:?}, \
+             transaction began {began:?}, call returned {waited:?}"
         );
+        println!("{times}");
         // The script read the holder's committed row before it wrote its own.
         assert_eq!(seen, 1, "{journal}");
+        assert!(waited >= Duration::from_millis(150), "{times}");
+        // The limit counts from the release, not from the call: SQLite polls in
+        // steps of a few milliseconds, but opening and committing depend on the
+        // disk. The transaction can begin before the holder's COMMIT returns.
+        assert!(began >= releasing, "{times}");
         assert!(
-            waited >= Duration::from_millis(150),
-            "{journal}: {waited:?}"
+            began.saturating_sub(done) < Duration::from_secs(1),
+            "{times}"
         );
-        assert!(waited < Duration::from_secs(4), "{journal}: {waited:?}");
         let rows: i64 =
             Connection::open(&disk)?.query_row("SELECT count(*) FROM visits", [], |r| r.get(0))?;
         assert_eq!(rows, 2, "{journal}");
