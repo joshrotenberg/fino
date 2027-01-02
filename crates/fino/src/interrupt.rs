@@ -138,9 +138,13 @@ impl InterruptHandle {
         };
         handle.check_exit()?;
         let state = handle.0.active.load(Ordering::Acquire);
+        #[cfg(test)]
+        tests::run_before_take();
         // Taken also when the host is ending, so the hook does not raise the
         // same request again inside a shipped module.
-        if handle.take_pending(state) || state & ENDING != 0 {
+        let taken = handle.take_pending(state);
+        // Read again: an ending host can have arrived since the first read.
+        if taken || handle.is_ending() {
             return Err(mlua::Error::external(Interrupted));
         }
         Self::check_deadline(false)
@@ -442,16 +446,28 @@ impl InterruptHandle {
     #[cold]
     fn clear_pending_on_owner(&self, state: u64) -> bool {
         let mut owner = self.0.owner.lock().unwrap();
-        let taken = owner.thread == Some(thread::current().id())
-            && self
-                .0
-                .active
-                .compare_exchange(state, state & !PENDING, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok();
-        if taken {
-            owner.taken += 1;
+        if owner.thread != Some(thread::current().id()) {
+            return false;
         }
-        taken
+        // Another signal can add its bits between the read of `state` and the
+        // exchange. The request is taken all the same, or it would be raised
+        // a second time.
+        let mut current = state;
+        while current / GENERATION_STEP == state / GENERATION_STEP && current & PENDING != 0 {
+            match self.0.active.compare_exchange_weak(
+                current,
+                current & !PENDING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    owner.taken += 1;
+                    return true;
+                }
+                Err(actual) => current = actual,
+            }
+        }
+        false
     }
 
     /// Whether no request is waiting, the host is not ending and none has been
@@ -919,6 +935,51 @@ mod tests {
         // Makes this thread behave as if the timer thread had failed to start.
         pub(super) static WITHOUT_TIMER: Cell<bool> = const { Cell::new(false) };
         static SLOW_STORES: RefCell<(Vec<u8>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+    }
+
+    thread_local! {
+        static BEFORE_TAKE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    }
+
+    /// Runs what a test placed between the clean-up check's read of the state
+    /// and its taking of the request, where a signal can land.
+    pub(super) fn run_before_take() {
+        if let Some(run) = BEFORE_TAKE.take() {
+            run();
+        }
+    }
+
+    /// The clean-up check, with a `request_end` that lands after it has read
+    /// the state.
+    fn check_with_an_ending_in_between(handle: &InterruptHandle) -> mlua::Result<()> {
+        let ending = handle.clone();
+        BEFORE_TAKE.set(Some(Box::new(move || assert!(ending.request_end()))));
+        InterruptHandle::check_cleanup_active()
+    }
+
+    #[test]
+    fn an_ending_that_races_the_taking_of_a_request_stops_the_check() {
+        let handle = InterruptHandle::default();
+        let _ = handle.run(|| {
+            assert!(handle.request());
+            assert!(check_with_an_ending_in_between(&handle).is_err());
+            // The request is taken, and counted once.
+            assert_eq!(handle.0.active.load(Ordering::SeqCst) & PENDING, 0);
+            assert_eq!(handle.0.owner.lock().unwrap().taken, 1);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn an_ending_after_the_state_was_read_stops_the_check() {
+        let handle = InterruptHandle::default();
+        let _ = handle.run(|| {
+            assert!(handle.request());
+            assert!(InterruptHandle::check_cleanup_active().is_err());
+            InterruptHandle::check_cleanup_active()?;
+            assert!(check_with_an_ending_in_between(&handle).is_err());
+            Ok(())
+        });
     }
 
     // Writes that miss the cache sit in the processor's store buffer for a

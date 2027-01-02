@@ -349,68 +349,6 @@ fn a_hosts_read_callback_is_not_called_for_an_unreceived_interruption() -> mlua:
 }
 
 #[test]
-fn an_interruption_while_copy_dir_stages_leaves_the_destination() -> mlua::Result<()> {
-    let dir = TempDir::new()?;
-    let (source, destination) = (dir.path().join("source"), dir.path().join("destination"));
-    fs::create_dir(&source)?;
-    // Enough entries that the copy is still staging when the request arrives.
-    for index in 0..4000 {
-        fs::write(source.join(index.to_string()), "x")?;
-    }
-    fs::create_dir(&destination)?;
-    fs::write(destination.join("old"), "kept")?;
-    let lua = Lua::new();
-    let filesystem = fino::disk_filesystem(&lua)?;
-    let copy_dir: Function = filesystem.raw_get("copy_dir")?;
-    let options = lua.create_table()?;
-    options.raw_set("overwrite", true)?;
-    let staged = {
-        let parent = dir.path().to_owned();
-        move || {
-            fs::read_dir(&parent).unwrap().find_map(|entry| {
-                let entry = entry.unwrap();
-                let name = entry.file_name();
-                name.to_string_lossy()
-                    .starts_with(".fino-copy-dir-")
-                    .then(|| entry.path())
-            })
-        }
-    };
-    let interrupt = InterruptHandle::default();
-    let requester = thread::spawn({
-        let (interrupt, staged) = (interrupt.clone(), staged.clone());
-        move || {
-            let start = Instant::now();
-            // Until the staged copy holds an entry.
-            while !staged().is_some_and(|path| {
-                fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
-            }) {
-                assert!(start.elapsed() < Duration::from_secs(20), "no staging");
-                thread::sleep(Duration::from_millis(1));
-            }
-            assert!(interrupt.request());
-        }
-    });
-    let result = interrupt.run(|| {
-        copy_dir.call::<()>((
-            source.to_str().unwrap(),
-            destination.to_str().unwrap(),
-            &options,
-        ))
-    });
-    requester.join().unwrap();
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("evaluation interrupted"), "{error}");
-    let left: Vec<_> = fs::read_dir(&destination)?
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<io::Result<_>>()?;
-    assert_eq!(left, ["old"]);
-    assert_eq!(fs::read_to_string(destination.join("old"))?, "kept");
-    assert_eq!(staged(), None);
-    Ok(())
-}
-
-#[test]
 fn a_bounded_clean_up_keeps_an_earlier_deadline_of_the_host() -> mlua::Result<()> {
     let host = Host::new(
         r#"
