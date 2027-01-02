@@ -179,6 +179,9 @@ fails("hash.sha256_file", hash.sha256_file, ctx, 42)
 fails("hash.sha256_file: the first argument has no 'fs'", hash.sha256_file, {}, "a")
 fails("hash.sha256_file: the first argument must be the script context (ctx), got string", hash.sha256_file, "a")
 fails("hash.sha256_file: host does not provide fs.sha256_file", hash.sha256_file, {fs = {}}, "a")
+require("@fino/task").scope(ctx, function(scope)
+    fails("got a task scope", hash.sha256_file, scope, "a")
+end)
 assert(hash.sha256_file({fs = {sha256_file = function(path) return "digest of " .. path end}}, "a") == "digest of a")
 
 local hasher = hash.sha256_hasher()
@@ -191,9 +194,47 @@ assert(hasher.finish() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410f
 fails("hasher.finish: the hasher has already finished", hasher.finish)
 fails("hasher.update: the hasher has already finished", hasher.update, "x")
 assert(table.isfrozen(hasher) and table.isfrozen(hash))
-fails("unknown standard module", require, "@fino/hash-core")
 "#,
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_or_a_device_is_refused_without_waiting_for_it() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let made = Command::new("mkfifo")
+        .arg(temp.path().join("pipe"))
+        .status()?;
+    assert!(made.success());
+    std::os::unix::fs::symlink("pipe", temp.path().join("link"))?;
+    fs::write(
+        temp.path().join("pipe.luau"),
+        r#"
+local hash = require("@fino/hash")
+local ctx = require("@fino/host").arguments(...)
+for _, path in {"pipe", "link", "/dev/null"} do
+    local ok, message = pcall(hash.sha256_file, ctx, path)
+    assert(not ok and string.find(tostring(message), "expected a regular file", 1, true), tostring(message))
+end
+"#,
+    )?;
+    // Nothing writes to the pipe, so an open that waits never returns.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fino"))
+        .current_dir(temp.path())
+        .arg("pipe.luau")
+        .spawn()?;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            assert!(status.success());
+            return Ok(());
+        }
+        if started.elapsed().as_secs() >= 60 {
+            child.kill()?;
+            panic!("sha256_file waited for a writer");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -242,7 +283,19 @@ fn checker_knows_the_hasher_and_the_file_function() -> std::io::Result<()> {
         ),
     )?;
     fino::check_file(&path).unwrap();
+    // A context type written without sha256_file still fits, as does host.Context.
+    fs::write(
+        &path,
+        format!(
+            "{prefix}local function use(mine: {{read fs: {{read read: (string) -> string}}}})\n\
+             local s: string = hash.sha256_file(mine, 'a')\nlocal c: hash.FileContext = mine\n\
+             print(s, c)\nend\n\
+             local host = require('@fino/host')\nlocal whole: host.Context = ctx\nlocal s = hash.sha256_file(whole, 'a')\nprint(use, s)"
+        ),
+    )?;
+    fino::check_file(&path).unwrap();
     for bad in [
+        "hash.sha256_file({}, 'a')",
         "hash.sha256_file('a')",
         "hash.sha256_file(ctx, 1)",
         "hash.sha256_hasher().update(1)",

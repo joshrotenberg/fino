@@ -219,7 +219,7 @@ pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result
     }
 }
 
-pub(super) fn open_copy_source(
+pub(crate) fn open_copy_source(
     path: &Path,
     follow_final_link: bool,
 ) -> io::Result<(fs::File, fs::Metadata)> {

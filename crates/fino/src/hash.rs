@@ -2,12 +2,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(feature = "files")]
 use std::{
-    fs::File,
     io::{self, Read},
     path::Path,
 };
 
-use mlua::{Error, Lua, Table, Value};
+use mlua::{Error, Lua, MultiValue, ObjectLike, Table, Value};
 use sha2::{Digest, Sha256};
 
 use crate::InterruptHandle;
@@ -18,6 +17,7 @@ const CHUNK: usize = 64 * 1024;
 pub(crate) fn module(lua: &Lua) -> mlua::Result<Table> {
     let exports = lua.create_table()?;
     exports.raw_set("sha256", lua.create_function(sha256)?)?;
+    exports.raw_set("sha256_file", lua.create_function(module_sha256_file)?)?;
     exports.raw_set("sha256_hasher", lua.create_function(sha256_hasher)?)?;
     exports.set_readonly(true);
     Ok(exports)
@@ -33,6 +33,43 @@ fn sha256(_: &Lua, value: Value) -> mlua::Result<String> {
         return Err(Error::runtime("hash.sha256: input exceeds 16 MiB"));
     }
     digest_chunks(bytes.chunks(CHUNK))
+}
+
+/// `hash.sha256_file(ctx, path)`, which hands the path to `ctx.fs.sha256_file`.
+/// The messages about the context are those of `@fino/context-check`.
+fn module_sha256_file(_: &Lua, (context, path): (Value, Value)) -> mlua::Result<MultiValue> {
+    InterruptHandle::check_active()?;
+    let failure = |problem: &str| Error::runtime(format!("hash.sha256_file: {problem}"));
+    let not_context = |found: &str| {
+        failure(&format!(
+            "the first argument must be the script context (ctx), got {found}"
+        ))
+    };
+    let fs: Value = match &context {
+        Value::Table(table) => table.get("fs")?,
+        Value::UserData(data) => data.get("fs")?,
+        Value::Integer(_) => return Err(not_context("number")),
+        other => return Err(not_context(other.type_name())),
+    };
+    if fs.is_nil() {
+        if let Value::Table(table) = &context
+            && !table.raw_get::<Value>("resource_owner")?.is_nil()
+        {
+            return Err(not_context("a task scope"));
+        }
+        return Err(failure(
+            "the first argument has no 'fs'. Pass the script context (ctx). If you did, this host does not provide 'fs'.",
+        ));
+    }
+    let digest: Value = match &fs {
+        Value::Table(table) => table.get("sha256_file")?,
+        Value::UserData(data) => data.get("sha256_file")?,
+        _ => Value::Nil,
+    };
+    let Value::Function(digest) = digest else {
+        return Err(failure("host does not provide fs.sha256_file"));
+    };
+    digest.call(path)
 }
 
 fn digest_chunks<'a>(chunks: impl Iterator<Item = &'a [u8]>) -> mlua::Result<String> {
@@ -110,7 +147,14 @@ pub(crate) fn sha256_file(_: &Lua, path: Value) -> mlua::Result<String> {
     if Path::new(path).is_dir() {
         return Err(failure(io::ErrorKind::IsADirectory.into()));
     }
-    let file = File::open(path).map_err(failure)?;
+    // A pipe without a writer must not block before the interrupt check, and a
+    // device can have no end.
+    let (file, _) = crate::fs::write::open_copy_source(Path::new(path), true).map_err(|error| {
+        match error.get_ref() {
+            Some(_) => failure(io::Error::other("expected a regular file")),
+            None => failure(error),
+        }
+    })?;
     digest_reader(file, failure)
 }
 

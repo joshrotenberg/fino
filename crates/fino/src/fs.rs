@@ -17,7 +17,7 @@ mod temporary;
 mod tree;
 #[cfg(feature = "host")]
 mod watch;
-mod write;
+pub(crate) mod write;
 
 fn path_error(operation: &str, path: &str, error: io::Error) -> Error {
     Error::runtime(format!("{operation} {path:?}: {error}"))

@@ -3,7 +3,6 @@
 -- these imports are read by the type checker and never run.
 local env = require("@fino/env-types")
 local fs = require("@fino/fs-types")
-local hash = require("@fino/hash")
 local http = require("@fino/http")
 local io = require("@fino/io-types")
 local path = require("@fino/path-types")
@@ -33,7 +32,6 @@ export type Context = env.Context
     & fs.WatchContext
     & fs.TempDirContext
     & fs.TempFileContext
-    & hash.FileContext
     & http.Context
     & io.ByteInputContext
     & io.InputContext

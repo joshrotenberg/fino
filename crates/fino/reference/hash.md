@@ -31,9 +31,9 @@ For more data than this, use `sha256_file` or `sha256_hasher`.
 
 ## sha256_file
 
-Returns the SHA-256 digest of the file at `path` as 64 lowercase hexadecimal characters. The file can have any size, because it is read in pieces of 64 KiB. Other tasks of a scope wait while it reads.
+Returns the SHA-256 digest of the file at `path` as 64 lowercase hexadecimal characters. It must be a regular file, or a link to one. It can have any size, because it is read in pieces of 64 KiB. Other tasks of a scope wait while it reads.
 
-Raises when the file cannot be opened or read, with the function and the path in the message, and for a directory. Raises too when the context has no `fs`, or when its host does not provide `fs.sha256_file`.
+Raises when the file cannot be opened or read, with the function and the path in the message, and for a directory, a pipe or a device. Raises too when the context has no `fs`, or when its host does not provide `fs.sha256_file`.
 
 To check a file, compare its digest with the expected one. Digests from other tools can have uppercase letters, so change them to lowercase first.
 
