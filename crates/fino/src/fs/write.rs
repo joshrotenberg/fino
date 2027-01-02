@@ -87,7 +87,22 @@ pub(super) fn replace(path: &str, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// Gives the staged file its name, unless that name exists.
+fn publish_new(staged: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    #[cfg(not(target_os = "emscripten"))]
+    staged
+        .persist_noclobber(path)
+        .map_err(|error| error.error)?;
+    #[cfg(target_os = "emscripten")]
+    {
+        let staged = staged.into_temp_path();
+        super::rename::rename_noreplace(&staged, path)?;
+        staged.keep()?;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "emscripten"))]
 pub(super) fn create_new(path: &str, bytes: &[u8], mode: u32) -> io::Result<()> {
     let (path, _) = destination(path, false)?;
     let mut staged = tempfile::Builder::new()
@@ -98,13 +113,10 @@ pub(super) fn create_new(path: &str, bytes: &[u8], mode: u32) -> io::Result<()> 
     #[cfg(target_os = "macos")]
     verify_no_extended_acl(staged.as_file())?;
     staged.write_all(bytes)?;
-    staged
-        .persist_noclobber(path)
-        .map_err(|error| error.error)?;
-    Ok(())
+    publish_new(staged, &path)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "emscripten")))]
 pub(super) fn create_new(_: &str, _: &[u8], _: u32) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -112,7 +124,7 @@ pub(super) fn create_new(_: &str, _: &[u8], _: u32) -> io::Result<()> {
     ))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "emscripten"))]
 fn verify_creation_mode(file: &fs::File, requested: u32) -> io::Result<()> {
     let actual = file.metadata()?.permissions().mode() & 0o7777;
     if actual & !requested != 0 {
@@ -200,12 +212,11 @@ pub(super) fn copy_file(source: &str, path: &str, overwrite: bool) -> io::Result
     copy_regular_file(&mut source, staged.as_file_mut(), &metadata)?;
     drop(source);
     if overwrite {
-        staged.persist(path)
+        staged.persist(path).map_err(|error| error.error)?;
+        Ok(())
     } else {
-        staged.persist_noclobber(path)
+        publish_new(staged, &path)
     }
-    .map_err(|error| error.error)?;
-    Ok(())
 }
 
 pub(super) fn open_copy_source(

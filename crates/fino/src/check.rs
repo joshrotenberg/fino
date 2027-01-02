@@ -486,6 +486,10 @@ pub fn inline_report(
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
 fn check_graph(id: &ModuleId, path: &Path, sources: SourceFiles) -> CheckReport {
+    // The playground has no threads. Its link options give the caller this stack.
+    if cfg!(target_os = "emscripten") {
+        return analyze_graph(id, path, sources);
+    }
     std::thread::scope(|scope| {
         let checker = std::thread::Builder::new()
             .name("fino-check".to_owned())

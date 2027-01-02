@@ -1,0 +1,66 @@
+name: Playground
+
+on:
+  pull_request:
+    paths: &paths
+      - .github/actions/emsdk/**
+      - .github/workflows/playground.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/fino/**
+      - crates/fino-playground/**
+      - docs/**
+      - release/notice-draft/**
+      - scripts/doc-samples.luau
+      - scripts/playground.luau
+      - scripts/site.luau
+      - site/**
+      - vendor/luau-analysis/**
+      - vendor/taro/**
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playground-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: 1.100.1
+
+jobs:
+  playground:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: rustup default "$RUST_TOOLCHAIN"
+      - uses: ./.github/actions/emsdk
+      # The cache keeps the installed mdBook as well.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo install --locked mdbook@0.5.4
+      - run: cargo build --locked -p fino --bin fino --features mcp,sqlite
+      - run: echo "$PWD/target/debug" >> "$GITHUB_PATH"
+      - run: cargo fmt --manifest-path crates/fino-playground/Cargo.toml -- --check
+      # After a release, this gives the lock file the new version of fino. It comes first.
+      - run: fino scripts/playground.luau build
+      - run: cargo clippy --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target --all-targets -- -D warnings
+      - run: fino scripts/playground.luau notices
+      - run: cargo test --locked --manifest-path crates/fino-playground/Cargo.toml --target-dir target -- --include-ignored --nocapture
+      - run: fino scripts/playground.luau samples
+      - run: mdbook build site
+      - run: fino scripts/playground.luau install target/site
+      - name: Test the site in the installed Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts playwright-core@1.63.0
+          PLAYWRIGHT="$RUNNER_TEMP/browser/node_modules/playwright-core" \
+            node crates/fino-playground/web/browser-test.mjs target/site target/playground/site.json

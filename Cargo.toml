@@ -1,6 +1,8 @@
 [workspace]
 members = ["crates/fino", "crates/fino-convert"]
 default-members = ["crates/fino"]
+# Its lock file is its own, so a change to it leaves the release notices alone.
+exclude = ["crates/fino-playground"]
 resolver = "3"
 
 [workspace.package]

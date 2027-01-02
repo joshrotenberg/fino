@@ -19,7 +19,6 @@ use socket2::{Domain, Socket, Type};
 
 use super::http::{self, Request, Route, Server};
 
-const FINO: &str = env!("CARGO_BIN_EXE_fino");
 const PLATFORMS: [&str; 3] = ["linux", "macos", "windows"];
 /// Scripts that may leave out both Linux and macOS, where the required CI jobs run.
 /// A name goes here only after a review of why the script needs Windows.
@@ -317,10 +316,6 @@ fn discover(root: &Path, only: Option<&str>) -> Result<(Vec<Script>, Vec<String>
     Ok((scripts, failures))
 }
 
-fn feature_enabled(name: &str) -> bool {
-    (name == "mcp" && cfg!(feature = "mcp")) || (name == "sqlite" && cfg!(feature = "sqlite"))
-}
-
 fn on_path(name: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
@@ -343,7 +338,11 @@ pub fn run(root: &Path, only: Option<&str>) -> Report {
     let mut skipped = Vec::new();
     for script in &scripts {
         let manifest = &script.manifest;
-        if let Some(feature) = manifest.features.iter().find(|name| !feature_enabled(name)) {
+        if let Some(feature) = manifest
+            .features
+            .iter()
+            .find(|name| !super::feature_enabled(name))
+        {
             skipped.push(format!("{} (needs feature {feature})", script.name));
             continue;
         }
@@ -425,7 +424,7 @@ fn count_word(source: &str, word: &str) -> usize {
 }
 
 fn check(script: &Script) -> Result<(), String> {
-    let mut command = Command::new(FINO);
+    let mut command = Command::new(super::fino());
     if script.manifest.features.iter().any(|name| name == "mcp") {
         command.arg("--mcp");
     }
@@ -558,7 +557,7 @@ impl Place {
         text.replace("{dir}", &self.work.to_string_lossy())
             .replace("{script}", &self.script.to_string_lossy())
             .replace("{cookbook}", &self.root.to_string_lossy())
-            .replace("{fino}", FINO)
+            .replace("{fino}", &super::fino())
             .replace("{sep}", std::path::MAIN_SEPARATOR_STR)
             .replace("{http}", &format!("http://{}", self.http))
             .replace("{http_port}", port)
@@ -732,7 +731,7 @@ fn run_case(root: &Path, script: &Script, case: &Case) -> Result<(), String> {
     prepare(&place, case)?;
     let before = snapshot(&place.work)?;
 
-    let mut command = place.command(FINO, case)?;
+    let mut command = place.command(&super::fino(), case)?;
     match &script.manifest.command {
         Some(args) => command.args(args.iter().map(|value| place.expand(value))),
         None => command.arg(&script.path),

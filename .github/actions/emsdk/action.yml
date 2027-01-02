@@ -1,0 +1,45 @@
+name: Emscripten
+description: Install the pinned Emscripten SDK and the Rust target for the browser playground.
+
+runs:
+  using: composite
+  steps:
+    # Only an SDK that was installed and runs is saved. An action that saves at
+    # the end of the job would also keep a failed install, because a step with
+    # `continue-on-error` does not fail the job.
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/emsdk
+        key: emsdk-4.0.23-${{ runner.os }}-${{ runner.arch }}
+    - id: install
+      shell: bash
+      run: |
+        works() {
+          ~/emsdk/upstream/emscripten/emcc --version | grep -F ' 4.0.23 '
+        }
+        if works; then
+          exit 0
+        fi
+        rm -rf ~/emsdk
+        git init --quiet ~/emsdk
+        cd ~/emsdk
+        # The commit of the tag 4.0.23.
+        git fetch --quiet --depth 1 https://github.com/emscripten-core/emsdk edd18ad591c79d6dd4ab74a718caca49d21d8fa2
+        git checkout --quiet FETCH_HEAD
+        ./emsdk install 4.0.23
+        ./emsdk activate 4.0.23
+        works
+        echo "installed=true" >> "$GITHUB_OUTPUT"
+    # A broken SDK in the cache stays there until its key changes, but it is
+    # installed again for each run.
+    - if: steps.install.outputs.installed == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/emsdk
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - shell: bash
+      run: |
+        rustup target add wasm32-unknown-emscripten
+        echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+        echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"

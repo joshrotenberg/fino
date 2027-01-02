@@ -50,6 +50,9 @@ impl Namespaces {
                 Err("@lune/process requires a process grant (fino::install_lune_process)")
             }
             Namespace::Mcp if bundled => Err("@fino/mcp is only available for direct script runs"),
+            Namespace::Mcp if !cfg!(feature = "mcp") => {
+                Err("@fino/mcp is not part of this build of Fino, which has no `mcp` feature")
+            }
             Namespace::Mcp if !self.mcp => {
                 Err("@fino/mcp requires opt-in (fino --mcp or fino::mcp::install)")
             }

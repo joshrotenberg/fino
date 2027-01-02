@@ -40,3 +40,19 @@ The verified published archives supply the exact MPL-covered parser and generato
 The pinned AWS-LC supplements supply the parent NOTICE, the s2n-bignum LICENSE and NOTICE, and the jitterentropy LICENSE. The source maps record remaining component-specific questions.
 
 The macOS draft retains the release-pin objc2 workspace statement and includes three supplemental full texts added at a later upstream revision. The maintainer confirmed the older versions' declared licenses, identified other contributors and left attribution completeness open. The maintainer's response on compiled bindings covers rights the project can grant. Upstream does not settle whether Apple's SDK terms allow distributing compiled bindings, or require another notice. The choice for 0.1.0 leaves that open: the macOS archive ships these texts with the workspace statement, and `notify` keeps its FSEvents backend ([#144](https://github.com/joshrotenberg/fino/issues/144)). The approved files for 0.1.0 are in [`release/notices`](../notices). [Later full texts](https://github.com/madsmtm/objc2/commit/ee9a7ada2131f5944b8750428e265c15632f2a19) · [Declared licenses](https://github.com/madsmtm/objc2/issues/826#issuecomment-6103078978) · [Contributor attribution](https://github.com/madsmtm/objc2/issues/826#issuecomment-6107377999) · [Scope of grant](https://github.com/madsmtm/objc2/issues/895#issuecomment-6876834113) · [Compiled bindings](https://github.com/madsmtm/objc2/issues/895#issuecomment-7079277040)
+
+### The browser playground
+
+`playground.py` makes the notices of the WebAssembly module on the documentation site, which are not part of a release archive. It uses the code and the inputs of `generate.py` for the packages in `crates/fino-playground/Cargo.lock`, the Luau sources and the Rust standard library. `fino scripts/playground.luau notices` runs it after a build and compares the result with [the text that the site serves](../../crates/fino-playground/web/THIRD-PARTY-NOTICES.txt).
+
+The parts of Emscripten come from the link map of the module, because the link takes single objects from its libraries. The script stops at a linked library that it does not know and at another version of Emscripten. The license files are pinned by SHA-256. The legal comments at the start of the source of each linked object are added when no license file has them. So the text changes when, for example, the module begins to use the number formatting in libc++, which comes from Ryu and has a license of its own.
+
+| Library | Objects | Component |
+| --- | --- | --- |
+| `libc.a`, `libc_optz.a` | 181 | musl 1.2.5 and Emscripten |
+| `libc++.a` | 19 | libc++ 20.1.8, without the objects with Ryu |
+| `libc++abi.a` | 12 | libc++abi 20.1.8 |
+| `libunwind.a` | 1 | libunwind 20.1.8 |
+| `libcompiler_rt.a` | 2 | compiler-rt 20.1.8, both files written for Emscripten |
+| `libdlmalloc.a` | 2 | dlmalloc 2.8.6 and Emscripten |
+| `libstubs.a`, `libnoexit.a` | 2 | Emscripten |

@@ -99,6 +99,17 @@ pub(super) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<
     Ok(())
 }
 
+/// Emscripten has neither `renameat2` nor hard links. Its files belong to one
+/// thread, so nothing can create the destination after the look.
+#[cfg(target_os = "emscripten")]
+pub(super) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(destination) {
+        Ok(_) => Err(rustix::io::Errno::EXIST.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(source, destination),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(windows)]
 fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -118,6 +129,7 @@ fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     target_vendor = "apple",
     target_os = "linux",
     target_os = "android",
+    target_os = "emscripten",
     windows
 )))]
 fn rename_noreplace(_: &Path, _: &Path) -> io::Result<()> {

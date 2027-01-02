@@ -16,6 +16,10 @@ site-url = "/fino/"
 git-repository-url = "https://github.com/joshrotenberg/fino"
 edit-url-template = "https://github.com/joshrotenberg/fino/edit/main/site/{path}"
 no-section-label = true
+# The Run buttons and the playground page. They do nothing without the output
+# of scripts/playground.luau.
+additional-css = ["playground.css"]
+additional-js = ["playground.js"]
 
 # Links to files outside the book point at GitHub, and the pages in
 # docs/reference join the book when they exist. Needs `fino` on PATH.

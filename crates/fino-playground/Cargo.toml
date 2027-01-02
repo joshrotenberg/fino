@@ -1,0 +1,40 @@
+# The browser module has a lock file of its own. The root lock file is an input
+# of the release notices, and nothing here is part of a release.
+[workspace]
+
+[package]
+name = "fino-playground"
+version = "0.0.0"
+edition = "2024"
+description = "Fino as a WebAssembly module for the documentation site."
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "fino-playground"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# Without `host` there is nothing in it that needs an operating system.
+fino = { path = "../fino", default-features = false, features = ["files"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The harness of the cookbook tests needs these.
+[dev-dependencies]
+base64 = "0.23"
+regex = "1"
+socket2 = "0.6"
+tempfile = "3"
+time = { version = "0.3", features = ["parsing"] }
+toml = "1.2"
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+
+# Readers download the module, so prefer size.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1

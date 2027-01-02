@@ -2,3 +2,4 @@
 * text=auto eol=lf
 # The notices copy license texts byte for byte, and some of them have CRLF line ends.
 release/notices/*.txt -text
+crates/fino-playground/web/THIRD-PARTY-NOTICES.txt -text

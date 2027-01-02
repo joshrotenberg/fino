@@ -102,7 +102,7 @@ impl Encoder<'_> {
                 self.output.value(text.as_ref())
             }
             Value::Boolean(value) => self.output.value(value),
-            Value::Integer(value) if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value) => {
+            Value::Integer(value) if i128::from(value).abs() <= i128::from(MAX_SAFE_INTEGER) => {
                 self.output.value(value)
             }
             Value::Integer(value) => self.output.value(value as f64),

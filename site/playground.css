@@ -1,0 +1,87 @@
+/* The Run buttons and the playground page, in the colors of the chosen theme. */
+.fino-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-block: 0.5rem 1rem;
+}
+.fino-bar [hidden],
+.fino-output[hidden] {
+    display: none;
+}
+.fino-bar button {
+    padding: 0.3rem 0.9rem;
+    font: inherit;
+    font-size: 0.9em;
+    color: var(--fg);
+    background: var(--theme-popup-bg);
+    border: 1px solid var(--icons);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.fino-bar button:hover {
+    background: var(--theme-hover);
+}
+.fino-bar button[aria-disabled] {
+    opacity: 0.6;
+    cursor: default;
+}
+.fino-bar button:focus-visible,
+.fino-output:focus-visible,
+#fino-source:focus-visible {
+    outline: 2px solid var(--links);
+    outline-offset: 2px;
+}
+.fino-status {
+    font-size: 0.9em;
+}
+.fino-licenses {
+    margin-inline-start: auto;
+    font-size: 0.8em;
+}
+pre.fino-output {
+    max-height: 24rem;
+    overflow: auto;
+    margin-block: 0 1.5rem;
+    padding: 0.75rem 1rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--mono-font);
+    font-size: var(--code-font-size);
+    background: var(--quote-bg);
+    border-inline-start: 3px solid var(--links);
+}
+.fino-error {
+    font-style: italic;
+}
+#fino-playground label {
+    display: block;
+    margin-block-end: 0.25rem;
+    font-weight: 600;
+}
+#fino-source {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    resize: vertical;
+    font-family: var(--mono-font);
+    font-size: var(--code-font-size);
+    line-height: 1.5;
+    tab-size: 4;
+    color: var(--fg);
+    background: var(--quote-bg);
+    border: 1px solid var(--icons);
+    border-radius: 4px;
+}
+.fino-keys {
+    margin-block: 0.25rem 0.75rem;
+    font-size: 0.85em;
+}
+@media print {
+    .fino-bar,
+    .fino-output {
+        display: none;
+    }
+}
